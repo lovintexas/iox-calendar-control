@@ -12,7 +12,7 @@ from calendar_web import start_web, PORT
 from google_oauth import CalendarOAuth, install_oauth_log_filter
 from web_security import WebAuth
 
-VERSION = "0.1.1"
+VERSION = "0.1.2"
 BASE = Path(__file__).resolve().parent
 LOGGER = udi_interface.LOGGER
 

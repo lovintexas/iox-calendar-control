@@ -3,6 +3,18 @@ const $ = id => document.getElementById(id);
 let data = null, csrf = "", busy = false, settingsDirty = false, settingsRevision = null, settingsKey = "";
 let page = 0, editing = null, ruleRevision = null, activeView = "overview", serverOffset = 0;
 const views = {overview:["Overview","Calendar connection and rule activity"],rules:["Rules & IoX nodes","Configure event matching and node status"],events:["Events","Inspect the complete calendar snapshot"],settings:["Settings","Calendar selection, polling, and web access"]};
+// Stable event color IDs documented by Google, not calendar color IDs.
+const eventColors = [
+    ["default","Calendar default",null],["1","Lavender","#7986cb"],["2","Sage","#33b679"],
+    ["3","Grape","#8e24aa"],["4","Flamingo","#e67c73"],["5","Banana","#f6bf26"],
+    ["6","Tangerine","#f4511e"],["7","Peacock","#039be5"],["8","Graphite","#616161"],
+    ["9","Blueberry","#3f51b5"],["10","Basil","#0b8043"],["11","Tomato","#d50000"]
+];
+function colorName(id) {return eventColors.find(c=>c[0]===id)?.[1]||"Color "+id;}
+function colorDescription(event) {
+    if(!Object.hasOwn(event,"color_id"))return "Not available";
+    return colorName(event.color_id||"default");
+}
 function el(tag, value, className) {
     const node = document.createElement(tag);
     if (value !== undefined && value !== null) node.textContent = String(value);
@@ -125,7 +137,8 @@ function renderRules() {
         const labels=el("div",null,"badges");
         labels.append(badge(...status));
         labels.append(badge(data.node_error?"IoX error":node?"IoX status reported":"Node pending",data.node_error?"bad":node?"off":"warn"));
-        add(left,labels,el("h2",rule.name),el("p",rule.field+" "+rule.match+" “"+rule.query+"”","muted"),el("p",rule.calendar_id?calNames.get(rule.calendar_id)||rule.calendar_id:"All selected calendars","muted"),el("code",rule.id));
+        const criterion=rule.field==="color"?"Event color is "+colorName(rule.query):rule.field+" "+rule.match+" “"+rule.query+"”";
+        add(left,labels,el("h2",rule.name),el("p",criterion,"muted"),el("p",rule.calendar_id?calNames.get(rule.calendar_id)||rule.calendar_id:"All selected calendars","muted"),el("code",rule.id));
         const right=el("div",null,"rule-next");
         if(r&&valid){add(right,el("span",r.count+" matched in fetched window","muted"));
             if(r.next_event){let c=el("strong",countdown(r.next_event.start));c.dataset.countdown=r.next_event.start;add(right,c,coloredName(r.next_event),el("div",dt(r.next_event.start),"muted"),el("div","IoX countdown: "+node.GV4+" min","muted"));}
@@ -169,7 +182,7 @@ function renderEvents(){
             start<=now?["In progress","good"]:ruleNames.length?["Upcoming match","info"]:["Upcoming · unmatched","off"];
         const td=el("td");td.append(coloredName(e,"div","event-title"),badge(...status));
         if(e.location)td.append(el("div",e.location,"muted"));
-        const details=el("details");add(details,el("summary","Details"),el("div","Event ID: "+e.id+"\n"+(e.description||""),"event-detail"));td.append(details);
+        const details=el("details");add(details,el("summary","Details"),el("div","Color: "+colorDescription(e)+"\nEvent ID: "+e.id+"\n"+(e.description||""),"event-detail"));td.append(details);
         const matches=el("td");for(const name of ruleNames)matches.append(badge(name,"info"));
         if(!matches.children.length)matches.textContent="—";
         body.append(add(el("tr",null,"state-"+status[1]),td,el("td",e.calendar),el("td",dt(e.start)+(e.all_day?" (all day)": "")),el("td",dt(e.end)),matches));
@@ -206,17 +219,40 @@ function openRule(rule){
     if(!data)return;
     editing=rule?.id||"";ruleRevision=data.config.revision;
     $("rule-dialog-title").textContent=rule?"Edit rule":"Add rule";
-    $("rule-name").value=rule?.name||"";$("rule-field").value=rule?.field||"title";$("rule-match").value=rule?.match||"contains";$("rule-query").value=rule?.query||"";$("rule-enabled").checked=rule?.enabled||false;
+    $("rule-name").value=rule?.name||"";$("rule-field").value=rule?.field||"title";$("rule-match").value=rule?.match||"contains";$("rule-query").value=rule?.field==="color"?"":rule?.query||"";$("rule-enabled").checked=rule?.enabled||false;
+    $("rule-color").replaceChildren(opt("","Select an event color"),...eventColors.map(c=>opt(c[0],c[1])));
+    $("rule-color").value=rule?.field==="color"?rule.query:"";
     const select=$("rule-calendar");select.replaceChildren(opt("","All selected calendars"));
     for(const id of data.config.calendar_ids){select.append(opt(id,data.calendars.find(c=>c.id===id)?.name||id));}
     if(rule?.calendar_id&&!Array.from(select.options).some(o=>o.value===rule.calendar_id))select.append(opt(rule.calendar_id,"Unavailable: "+rule.calendar_id));
-    select.value=rule?.calendar_id||"";$("rule-error").textContent="";$("rule-dialog").showModal();
+    select.value=rule?.calendar_id||"";$("rule-error").textContent="";updateRuleField();$("rule-dialog").showModal();
 }
+function updateRuleField(){
+    const isColor=$("rule-field").value==="color";
+    $("rule-match-wrap").hidden=isColor;
+    $("rule-query-wrap").hidden=isColor;
+    $("rule-text-hint").hidden=isColor;
+    $("rule-match").disabled=isColor;
+    $("rule-query").disabled=isColor;
+    $("rule-color-wrap").hidden=!isColor;
+    $("rule-color").disabled=!isColor;
+    const id=$("rule-color").value, item=eventColors.find(c=>c[0]===id);
+    const preview=$("rule-color-preview");
+    preview.replaceChildren();
+    if(isColor&&item){
+        const actual=data?.snapshot?.event_colors?.[id]||item[2];
+        preview.append(coloredName({name:item[1],color:actual}));
+        if(id==="default")preview.append(el("span"," · Events without an assigned color","muted"));
+    }
+}
+$("rule-field").addEventListener("change",updateRuleField);
+$("rule-color").addEventListener("change",updateRuleField);
 $("add-rule").addEventListener("click",()=>openRule());
 for(const id of ["close-dialog","cancel-rule"])$(id).addEventListener("click",()=>$("rule-dialog").close());
 $("rule-form").addEventListener("submit",async e=>{
     e.preventDefault();const b=e.target.querySelector("button[type=submit]");b.disabled=true;
-    const rule={id:editing,name:$("rule-name").value,calendar_id:$("rule-calendar").value,field:$("rule-field").value,match:$("rule-match").value,query:$("rule-query").value,enabled:$("rule-enabled").checked};
+    const color=$("rule-field").value==="color";
+    const rule={id:editing,name:$("rule-name").value,calendar_id:$("rule-calendar").value,field:$("rule-field").value,match:color?"exact":$("rule-match").value,query:color?$("rule-color").value:$("rule-query").value,enabled:$("rule-enabled").checked};
     try{let rules=editing?data.config.rules.map(x=>x.id===editing?rule:x):[...data.config.rules,rule];
         await saveConfig({...data.config,revision:ruleRevision,rules});$("rule-dialog").close();}
     catch(err){$("rule-error").textContent=err.message;}finally{b.disabled=false;}

@@ -21,6 +21,8 @@ MAX_EVENTS = 20000
 MAX_CALENDARS = 250
 ADDRESS = re.compile(r"r[0-9a-f]{12}\Z")
 RGB_COLOR = re.compile(r"#[0-9a-fA-F]{6}\Z")
+EVENT_COLOR_IDS = frozenset(str(i) for i in range(1, 12))
+DEFAULT_EVENT_COLOR = "default"
 GOOGLE_ROOT = "https://www.googleapis.com/calendar/v3"
 DEFAULT_CONFIG = {"revision": 0, "poll_seconds": 60, "lookahead_days": 30,
                   "calendar_ids": [], "rules": [], "retired": []}
@@ -112,16 +114,19 @@ def normalize_config(raw, previous=None):
         enabled = rule.get("enabled", False)
         field = rule.get("field", "title")
         match = rule.get("match", "contains")
-        if field not in ("title", "location", "description", "any"):
+        if field not in ("title", "location", "description", "any", "color"):
             raise ValueError("Invalid match field")
         if match not in ("contains", "exact"):
             raise ValueError("Invalid match method")
+        query = string(rule.get("query"), 512, "match text")
+        if field == "color" and (match != "exact" or query not in EVENT_COLOR_IDS | {DEFAULT_EVENT_COLOR}):
+            raise ValueError("Select a valid Google event color (exact match)")
         if type(enabled) is not bool:
             raise ValueError("Invalid enabled value")
         if enabled and calendar_id and calendar_id not in config["calendar_ids"]:
             raise ValueError(f"Select the calendar used by rule {name}, or disable the rule")
         normalized.append({"id": addr, "name": name, "calendar_id": calendar_id,
-                           "field": field, "match": match, "query": string(rule.get("query"), 512, "match text"),
+                           "field": field, "match": match, "query": query,
                            "enabled": enabled})
     if old_ids is not None:
         retired.update(old_ids - used)
@@ -156,10 +161,12 @@ def clean_event(raw, calendar):
     values = {key: str(raw.get(source) or "") for key, source in
               (("title", "summary"), ("location", "location"), ("description", "description"))}
     color_id = raw.get("colorId")
+    if color_id is not None and not isinstance(color_id, str):
+        raise ValueError("Invalid event color ID")
     return {"id": event_id, "calendar_id": calendar["id"], "calendar": calendar["name"],
             "start": stamp(start), "end": stamp(end),
             "all_day": "date" in raw["start"],
-            "color_id": color_id if isinstance(color_id, str) else None,
+            "color_id": color_id or None,
             "color": rgb_color(calendar.get("color")), **values}
 
 def rgb_color(value):
@@ -312,11 +319,19 @@ class GoogleCalendar:
         events.sort(key=lambda x: (x["start"], x["calendar_id"], x["id"]))
         return {"revision": config["revision"], "fetched_at": stamp(utcnow()),
                 "window_start": stamp(lower), "window_end": stamp(upper), "calendar_pages": discovery_pages,
-                "calendars": calendars, "counts": counts, "events": events}
+                "calendars": calendars, "counts": counts, "events": events,
+                "event_colors": dict(self._event_colors)}
 
 def matches(rule, event):
     if rule["calendar_id"] and rule["calendar_id"] != event["calendar_id"]:
         return False
+    if rule["field"] == "color":
+        # A pre-color cached snapshot is not evidence that an event has the
+        # default color. Explicit color IDs do not depend on palette retrieval.
+        if "color_id" not in event:
+            return False
+        color = event["color_id"]
+        return color is None if rule["query"] == DEFAULT_EVENT_COLOR else color == rule["query"]
     keys = ("title", "location", "description") if rule["field"] == "any" else (rule["field"],)
     needle = rule["query"].casefold()
     for key in keys:

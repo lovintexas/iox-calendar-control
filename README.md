@@ -1,4 +1,4 @@
-# IoX Calendar Control — 0.1.1 development preview
+# IoX Calendar Control — 0.1.2 development preview
 
 A standalone plugin for eisy/Polisy. It reads Google Calendar, matches events against user-defined rules, and reports each rule to IoX as a node. The local HTTPS dashboard shows the calendar list, actual fetched events, matching rules, next event, countdown, sync status, per-calendar counts and recent diagnostics.
 
@@ -30,7 +30,7 @@ The controller reports connection, calendar validity, Google connection, event c
 | GV3 | Number of matching events in the fetched window (including the previous day) |
 | GV4 | Whole minutes **until the next future matching event's start**, or -1 if no upcoming event within the window |
 
-The countdown uses the floor of seconds / 60. A value of 60 lasts for the minute from 60:59 to 60:00 before an event; 0 is the last minute. At the event start, the countdown advances to the next future event or -1. It does not count down while data is invalid. Active follows the actual event's start/end (no offsets). Overlapping matched events keep Active true. A rule may match its selected calendar or all selected calendars by case-insensitive title, location, description, or any of those fields, using exact or contains matching.
+The countdown uses the floor of seconds / 60. A value of 60 lasts for the minute from 60:59 to 60:00 before an event; 0 is the last minute. At the event start, the countdown advances to the next future event or -1. It does not count down while data is invalid. Active follows the actual event's start/end (no offsets). Overlapping matched events keep Active true. A rule may match its selected calendar or all selected calendars by case-insensitive title, location, description, or any of those text fields, using exact or contains matching. Event color is also available as a separate exact-match criterion using Google's standard named event colors (or Calendar default for events without an explicitly assigned color). This is evaluated from the event color ID, not the display RGB value.
 
 Example IoX condition: **Data Valid is True AND Enabled is True AND Minutes Until Next Event is 60**. Use another program for the event ending, or test Active as appropriate. If using range comparisons, also test countdown >= 0 so -1 is not confused with imminent events. IoX program behavior, including its Else path, is up to the user's automation. Do not treat an invalid status as proof that a building is empty. New rule nodes are not a direct command to any equipment.
 
@@ -45,6 +45,6 @@ Example IoX condition: **Data Valid is True AND Enabled is True AND Minutes Unti
 
 ## Development status
 
-Version 0.1.0 was tested on eisy with live Google authorization, a matching event, and the IoX countdown node. Version 0.1.1 adds the one-time browser setup flow, event and status colors, a bounded process shutdown path and quieter TLS handshake handling. The new version is tested offline against simulated API responses, node publication, HTTPS authentication and STOP callback behavior; it must be tested on eisy before deploying to Polisy. Existing CalendarRules remains separate; only connect new IoX programs after testing.
+Version 0.1.0 was tested on eisy with live Google authorization, a matching event, and the IoX countdown node. Version 0.1.1 adds the one-time browser setup flow, event and status colors, a bounded process shutdown path and quieter TLS handshake handling; live shutdown, persistence, and event colors were tested on eisy. Version 0.1.2 adds event-color matching. The new version is tested offline against simulated API responses, node publication, HTTPS authentication and STOP callback behavior; it must be tested on eisy before deploying to Polisy. Existing CalendarRules remains separate; only connect new IoX programs after testing.
 
 Run tests with `python3.12 -m unittest discover -s tests -v`.

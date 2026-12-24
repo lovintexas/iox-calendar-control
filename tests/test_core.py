@@ -108,6 +108,39 @@ class CoreTests(unittest.TestCase):
         result=GoogleCalendar(lambda:"fake",sess).fetch(config(),NOW)
         self.assertEqual(len(result["events"]),1)
         self.assertEqual(result["events"][0]["color"],"#123456")
+    def test_color_rule_matches_id_not_display_color(self):
+        cfg=config()
+        cfg["rules"][0].update(field="color",match="exact",query="11")
+        cfg=normalize_config(cfg)
+        tomato=event("tomato",NOW-timedelta(minutes=3),NOW+timedelta(minutes=5))
+        tomato.update(color_id="11",color="#123456") # palette unavailable
+        same_rgb=event("same-rgb",NOW-timedelta(minutes=1),NOW+timedelta(minutes=10))
+        same_rgb.update(color_id=None,color="#123456")
+        upcoming=event("next",NOW+timedelta(minutes=45),NOW+timedelta(minutes=60))
+        upcoming.update(color_id="11")
+        other=event("other",NOW+timedelta(minutes=10),NOW+timedelta(minutes=20))
+        other.update(color_id="4")
+        results,count=evaluate(cfg,[tomato,same_rgb,upcoming,other],NOW)
+        self.assertEqual(count,2)
+        self.assertTrue(results[0]["active"])
+        self.assertEqual(results[0]["minutes"],45)
+        self.assertEqual(results[0]["next_event"]["id"],"next")
+    def test_default_color_excludes_old_cache_and_explicit_colors(self):
+        cfg=config()
+        cfg["rules"][0].update(field="color",match="exact",query="default")
+        cfg=normalize_config(cfg)
+        default=event("default",NOW,NOW+timedelta(hours=1))
+        explicit=event("explicit",NOW,NOW+timedelta(hours=1));explicit["color_id"]="1"
+        old=dict(default,id="pre-color-cache");old.pop("color_id")
+        results,count=evaluate(cfg,[default,explicit,old],NOW)
+        self.assertEqual(count,1)
+        self.assertEqual(results[0]["active_events"][0]["id"],"default")
+        bad=copy.deepcopy(cfg);bad["rules"][0]["query"]="13"
+        with self.assertRaisesRegex(ValueError,"color"):
+            normalize_config(bad)
+        bad=copy.deepcopy(cfg);bad["rules"][0]["match"]="contains"
+        with self.assertRaisesRegex(ValueError,"color"):
+            normalize_config(bad)
     def test_malformed_list_fails(self):
         with self.assertRaises(CalendarError):
             GoogleCalendar(lambda:"fake",FakeSession([Response({})])).fetch(config(),NOW)
