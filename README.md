@@ -1,0 +1,49 @@
+# Google Calendar Control — 0.1.0 development preview
+
+A standalone plugin for eisy/Polisy. It reads Google Calendar, matches events against user-defined rules, and reports each rule to IoX as a node. The local HTTPS dashboard shows the calendar list, actual fetched events, matching rules, next event, countdown, sync status, per-calendar counts and recent diagnostics.
+
+## Test installation
+
+1. Extract this source ZIP in a new development directory, then copy the source files into your Git repository. Do not overwrite an installed plugin's persistence, TLS keys, or logs. Commit and create a test store entry using the standard local plugin installation procedure. This package does not include store credentials or registration.
+2. The store entry must be configured for Google's OAuth provider and scope `https://www.googleapis.com/auth/calendar.readonly`. Configure the OAuth integration separately; it is not encoded into `server.json`. A Google Drive token from another plugin does not grant Calendar access. Authenticate from this plugin's Configuration page.
+3. HTTPS port **8780** is the default. Confirm it is unused and allow your trusted LAN to reach it. Keep it off the public Internet. `calendar_web.py` generates a local self-signed certificate/key in `persist/` on first launch; the browser will not trust it automatically. A certificate signed by your existing trusted CA may be installed as `persist/web.crt` and `persist/web.key` after stopping the plugin. Protect the private key.
+4. From the installed plugin directory (substitute the actual slot), set the password as the plugin owner:
+
+   ```sh
+   cd /var/eisyui/ns/plugin_N
+   sudo -u plugin_N /usr/local/bin/python3.12 calendar_web.py set-password
+   ```
+
+   The password is entered interactively and stored as a salted PBKDF2 hash in `persist/`. Restart if necessary; open `https://<eisy-ip>:8780/` and sign in as `admin`. The admin web password is independent of the IoX password.
+
+5. The initial configuration selects no calendars and has no rules. After Google authorization, select the desired calendars on Settings and save. Inspect Events and the calendar breakdown. Add a rule in the dashboard, inspect it, and enable it when ready. No IoX variables or unrestricted ISY access are required.
+
+## IoX nodes and automation
+
+The controller reports connection, calendar validity, Google connection, event counts and the earliest enabled rule's countdown. Each rule has a stable node address generated on creation. Renaming a rule retains its address. Deleting a rule requests deletion of its IoX node; remove or update IoX programs that reference it before deleting. Disabling a rule explicitly reports inactive, invalid, and countdown -1.
+
+| Rule driver | Meaning |
+|---|---|
+| ST | Active: one or more matching events are currently in progress |
+| GV1 | Data Valid: complete current snapshot, and rule enabled |
+| GV2 | Enabled: configured rule is enabled |
+| GV3 | Number of matching events in the fetched window (including the previous day) |
+| GV4 | Whole minutes **until the next future matching event's start**, or -1 if no upcoming event within the window |
+
+The countdown uses the floor of seconds / 60. A value of 60 lasts for the minute from 60:59 to 60:00 before an event; 0 is the last minute. At the event start, the countdown advances to the next future event or -1. It does not count down while data is invalid. Active follows the actual event's start/end (no offsets). Overlapping matched events keep Active true. A rule may match its selected calendar or all selected calendars by case-insensitive title, location, description, or any of those fields, using exact or contains matching.
+
+Example IoX condition: **Data Valid is True AND Enabled is True AND Minutes Until Next Event is 60**. Use another program for the event ending, or test Active as appropriate. If using range comparisons, also test countdown >= 0 so -1 is not confused with imminent events. IoX program behavior, including its Else path, is up to the user's automation. Do not treat an invalid status as proof that a building is empty. New rule nodes are not a direct command to any equipment.
+
+## Data and failure behavior
+
+- Calendar discovery includes shared and hidden calendar-list entries when Google returns them; free/busy-only calendars cannot be selected for matching. Only explicitly selected calendars are fetched.
+- Google API requests expand recurring events, follow every next-page token, deduplicate within a calendar by event ID, and skip cancelled events. The window starts one day in the past and ends at the configured lookahead (default 30 days). Ongoing events are included because Google's lower bound filters by event end. All-day events use the calendar timezone and exclusive end date.
+- The Google fetch defaults to every 60 seconds; the rule clock evaluates every two seconds. Google connection failure, incomplete pagination, invalid responses, selected-calendar access loss, or stale/changed configuration invalidates the complete snapshot. Last-good events remain visible. Enabled nodes hold last reported Active/countdown on failure while Data Valid becomes false. An initial cached snapshot never becomes trusted until a successful live fetch.
+- Configuration, last-good snapshot, web password hash and self-signed certificate are stored locally in `persist/`; no OAuth credentials are exported to the dashboard or cache. The platform manages OAuth tokens. Snapshot content contains calendar titles, events and descriptions; protect backups and directory access. Tests do not send data to Google or IoX.
+- Limits: 100 rules, 250 calendars, 20,000 events, bounded requests. Exceeding a limit fails closed instead of truncating silently.
+
+## Development status
+
+This is a first source build, tested offline against simulated calendar responses, node publishing and HTTPS authentication. Live SDK integration, OAuth registration, profile rendering, node registration and actual countdown behavior must be verified on eisy before deploying to Polisy. Existing CalendarRules remains separate; only connect new IoX programs after testing. This version uses a local SSH password setup rather than the final end-user self-service setup workflow.
+
+Run tests with `python3.12 -m unittest discover -s tests -v`.

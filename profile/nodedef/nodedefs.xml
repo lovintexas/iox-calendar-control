@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<nodeDefs>
+  <nodeDef id="calendarctrl" nls="calendarctrl">
+    <sts>
+      <st id="ST" editor="connection"/>
+      <st id="GV1" editor="bool"/>
+      <st id="GV2" editor="count"/>
+      <st id="GV3" editor="count"/>
+      <st id="GV4" editor="count"/>
+      <st id="GV5" editor="count"/>
+      <st id="GV6" editor="bool"/>
+      <st id="GV7" editor="minutes"/>
+    </sts>
+    <cmds><sends/><accepts><cmd id="REFRESH"/></accepts></cmds>
+  </nodeDef>
+  <nodeDef id="calendarrule" nls="calendarrule">
+    <sts>
+      <st id="ST" editor="bool"/>
+      <st id="GV1" editor="bool"/>
+      <st id="GV2" editor="bool"/>
+      <st id="GV3" editor="count"/>
+      <st id="GV4" editor="minutes"/>
+    </sts>
+    <cmds><sends/><accepts/></cmds>
+  </nodeDef>
+</nodeDefs>

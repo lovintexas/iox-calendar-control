@@ -1,0 +1,218 @@
+"use strict";
+const $ = id => document.getElementById(id);
+let data = null, csrf = "", busy = false, settingsDirty = false, settingsRevision = null, settingsKey = "";
+let page = 0, editing = null, ruleRevision = null, activeView = "overview", serverOffset = 0;
+const views = {overview:["Overview","Calendar connection and rule activity"],rules:["Rules & IoX nodes","Configure event matching and node status"],events:["Events","Inspect the complete calendar snapshot"],settings:["Settings","Calendar selection, polling, and web access"]};
+function el(tag, value, className) {
+    const node = document.createElement(tag);
+    if (value !== undefined && value !== null) node.textContent = String(value);
+    if (className) node.className = className;
+    return node;
+}
+function add(parent, ...nodes) {parent.append(...nodes);return parent;}
+function badge(text, type="off") {return el("span", text, "badge "+type);}
+function button(text, cls, action) {const b=el("button",text,cls);b.type="button";b.addEventListener("click",action);return b;}
+function dt(value) {if(!value)return "—";const d=new Date(value);return Number.isNaN(d.valueOf()) ? "—" : d.toLocaleString(undefined,{dateStyle:"medium",timeStyle:"short"});}
+function notice(text, error=false) {$("notice").hidden=!text;$("notice").textContent=text;$("notice").className="notice"+(error?" error":"");}
+function countdown(value) {
+    if(!value)return "No upcoming event";
+    const seconds=Math.max(0,Math.ceil((new Date(value).valueOf()-Date.now()-serverOffset)/1000));
+    const d=Math.floor(seconds/86400), h=Math.floor(seconds%86400/3600), m=Math.floor(seconds%3600/60), s=seconds%60;
+    return (d?d+"d ":"")+(h||d?h+"h ":"")+m+"m "+s+"s";
+}
+function clockElements() {document.querySelectorAll("[data-countdown]").forEach(n=>n.textContent=countdown(n.dataset.countdown));}
+async function api(path, body) {
+    const options=body===undefined?{}:{method:"POST",headers:{"Content-Type":"application/json","X-CSRF-Token":csrf},body:JSON.stringify(body)};
+    const response=await fetch(path, options);
+    if(response.status===401){location.replace("/");throw new Error("Sign in again.");}
+    const payload=await response.json();
+    if(!response.ok)throw new Error(payload.error||"Request failed");
+    return payload;
+}
+async function load() {
+    if(busy)return;
+    busy=true;
+    try {
+        const next=await api("/api/status");
+        data=next;csrf=next.csrf;serverOffset=new Date(next.server_time).valueOf()-Date.now();
+        render();
+    } catch(e){notice("Unable to retrieve plugin status: "+e.message,true);}
+    finally{busy=false;}
+}
+async function saveConfig(config) {
+    const result=await api("/api/config",config);
+    data.config=result.config;
+    settingsDirty=false;settingsKey="";
+    notice("Saved. Waiting for a fresh calendar refresh.");
+    render();
+    await load();
+}
+function show(view) {
+    activeView=view;
+    document.querySelectorAll(".view").forEach(x=>x.hidden=x.id!==view);
+    document.querySelectorAll(".nav").forEach(b=>b.classList.toggle("active",b.dataset.view===view));
+    $("page-title").textContent=views[view][0];$("page-subtitle").textContent=views[view][1];
+    if(data)render();
+}
+document.querySelectorAll("[data-view]").forEach(b=>b.addEventListener("click",()=>show(b.dataset.view)));
+function eventKey(e){return JSON.stringify([e.calendar_id,e.id]);}
+function ruleIndex() {
+    const names=new Map(data.config.rules.filter(r=>r.enabled).map(r=>[r.id,r.name]));
+    const result=new Map();
+    for(const r of data.rules) {
+        if(!names.has(r.id))continue;
+        for(const e of r.matches){const k=eventKey(e);if(!result.has(k))result.set(k,[]);result.get(k).push(names.get(r.id));}
+    }
+    return result;
+}
+function syncDetail(label,value){$("sync-info").append(el("dt",label),el("dd",value));}
+function renderOverview() {
+    const snap=data.snapshot, selected=data.config.calendar_ids.length;
+    const banner=$("health-banner");
+    let title,description,type;
+    if(data.valid){title="Calendar data is current";description="Enabled rule nodes are being updated from a complete Google snapshot.";type="good";}
+    else if(data.error){title="Calendar data is not current";description=data.error+" — enabled rule nodes retain their last known status.";type="warn";}
+    else if(!selected&&data.google_connected){title="Google Calendar connected";description="Select calendars in Settings to start fetching events.";type="";}
+    else {title="Waiting for a complete calendar snapshot";description=data.refreshing?"Google refresh in progress.":"Select calendars or authorize Google from the plugin Configuration page.";type="";}
+    banner.className="health-banner "+type;banner.replaceChildren(el("strong",title),el("span",description));
+    $("side-status").textContent=data.valid?"Current":data.google_connected?"Connected":"Not current";
+    $("side-status").className="badge "+(data.valid?"good":"warn");
+    $("metric-cal").textContent=selected+" / "+data.calendars.length;
+    $("metric-event").textContent=snap?snap.events.length:"—";
+    $("metric-match").textContent=snap?data.matched_count:"—";
+    $("metric-active").textContent=data.valid?data.rules.filter(r=>r.enabled&&r.active).length:"—";
+    const tile=$("next-tile");tile.replaceChildren();
+    const next=data.rules.filter(r=>r.enabled&&r.next_event).sort((a,b)=>a.next_event.start.localeCompare(b.next_event.start))[0];
+    if(next&&data.valid){const c=el("div",countdown(next.next_event.start),"countdown");c.dataset.countdown=next.next_event.start;
+        add(tile,el("strong",next.next_event.title||"(Untitled)"),c,el("div",dt(next.next_event.start),"muted"),el("div",next.next_event.calendar,"muted"));}
+    else add(tile,el("p",data.valid?"No upcoming matching events in this window.":"Countdown unavailable until a current snapshot is available.","muted"));
+    $("sync-info").replaceChildren();syncDetail("Last attempt",dt(data.last_attempt));syncDetail("Last success",dt(data.last_success));syncDetail("Google refresh",data.refreshing?"In progress":data.google_connected?"Successful":"Not connected");
+    syncDetail("IoX publication",data.node_error|| (Object.keys(data.node_status).length?"Reporting rules":"No rule nodes reported yet"));
+    syncDetail("Refresh interval",data.config.poll_seconds+" seconds");syncDetail("Lookahead",data.config.lookahead_days+" days");
+    if(data.cache_error)syncDetail("Cache",data.cache_error);
+    const counts=new Map((snap?.counts||[]).map(c=>[c.id,c]));
+    const body=$("calendar-breakdown");body.replaceChildren();
+    for(const cal of data.calendars){const count=counts.get(cal.id);const tr=el("tr");add(tr,add(el("td"),el("strong",cal.name),el("div",cal.hidden?"Hidden calendar":cal.primary?"Primary calendar":"","muted")),el("td",cal.access),
+        el("td",count?count.count:data.config.calendar_ids.includes(cal.id)?"Pending":"Not selected"),el("td",count?count.pages:"—"));body.append(tr);}
+    if(!data.calendars.length)body.append(add(el("tr"),Object.assign(el("td","No calendars discovered yet.","empty"),{colSpan:4})));
+    const history=$("history");history.replaceChildren();
+    if(!data.history.length)history.append(el("p","No diagnostic entries yet.","muted"));
+    for(const item of data.history)add(history,add(el("div",null,"history-item"),el("span",dt(item.time),"muted"),el("span",item.message)));
+}
+function renderRules() {
+    const root=$("rule-list");root.replaceChildren();
+    if(!data.config.rules.length){root.append(add(el("article",null,"panel"),el("h2","No rules yet"),el("p","Add a rule to monitor a calendar event name and create an IoX status node.","muted")));return;}
+    const results=new Map(data.rules.map(r=>[r.id,r]));
+    const calNames=new Map(data.calendars.map(c=>[c.id,c.name]));
+    for(const rule of data.config.rules){
+        const r=results.get(rule.id), node=data.node_status[rule.id], valid=data.valid&&rule.enabled&&!!node&&Number(node.GV1)===1;
+        const card=el("article",null,"panel rule-card");const left=el("div");
+        const labels=el("div",null,"badges");
+        labels.append(badge(!rule.enabled?"Disabled":valid?Number(node.ST)?"Active":"Inactive":node&&Number(node.ST)?"Stale · last active":"Data unavailable",!rule.enabled?"off":valid?Number(node.ST)?"good":"off":"warn"));
+        labels.append(badge(node?"IoX status reported":"Node pending",node?"good":"warn"));
+        add(left,labels,el("h2",rule.name),el("p",rule.field+" "+rule.match+" “"+rule.query+"”","muted"),el("p",rule.calendar_id?calNames.get(rule.calendar_id)||rule.calendar_id:"All selected calendars","muted"),el("code",rule.id));
+        const right=el("div",null,"rule-next");
+        if(r&&valid){add(right,el("span",r.count+" matched in fetched window","muted"));
+            if(r.next_event){let c=el("strong",countdown(r.next_event.start));c.dataset.countdown=r.next_event.start;add(right,c,el("span",r.next_event.title||"(Untitled)"),el("div",dt(r.next_event.start),"muted"),el("div","IoX countdown: "+node.GV4+" min","muted"));}
+            else add(right,el("strong","No upcoming event"),el("span","IoX countdown: −1","muted"));
+            if(r.active_events.length) add(right,el("div",r.active_events.length+" event(s) in progress","muted"));
+        }else if(r&&!rule.enabled&&data.valid){
+            add(right,el("span","Preview · "+r.count+" matching events","muted"));
+            if(r.next_event){add(right,el("strong",r.next_event.title||"(Untitled)"),el("div",dt(r.next_event.start),"muted"));}
+            else add(right,el("strong","No upcoming matching event"));
+        }else if(node){add(right,el("strong",rule.enabled?"Last reported value":"Disabled"),el("span","Countdown: "+node.GV4+" min","muted"));}
+        else add(right,el("span","Waiting for node registration","muted"));
+        const actions=el("div",null,"actions");
+        add(actions,button("Edit","secondary",()=>openRule(rule)),button("Delete","danger",async()=>{
+            if(!confirm("Delete “"+rule.name+"” and its IoX node? Existing IoX programs that reference this node may break."))return;
+            try{await saveConfig({...data.config,rules:data.config.rules.filter(x=>x.id!==rule.id)});}catch(e){notice(e.message,true);}
+        }));
+        add(card,left,right,actions);root.append(card);
+    }
+}
+const PAGE_SIZE=50;
+function opt(value,label){let o=el("option",label);o.value=value;return o;}
+function eventCalendarOptions(){
+    const select=$("event-calendar"),prev=select.value;
+    select.replaceChildren(opt("","All selected calendars"));
+    for(const c of data.snapshot?.counts||[]){const cal=data.snapshot.calendars.find(x=>x.id===c.id);select.append(opt(c.id,cal?.name||c.id));}
+    select.value=Array.from(select.options).some(o=>o.value===prev)?prev:"";
+}
+function renderEvents(){
+    const snapshot=data.snapshot;
+    eventCalendarOptions();
+    const all=snapshot?.events||[], index=ruleIndex(), search=$("event-search").value.toLowerCase(), cid=$("event-calendar").value, match=$("event-matched").value;
+    const filtered=all.filter(e=>(!cid||e.calendar_id===cid)&&(!search||[e.title,e.location,e.description,e.calendar].some(x=>x.toLowerCase().includes(search)))&&(!match||(match==="yes")===index.has(eventKey(e))));
+    $("event-total").textContent=filtered.length+" / "+all.length;
+    $("event-window").textContent=snapshot?(data.valid?"":"Cached · ")+dt(snapshot.window_start)+" – "+dt(snapshot.window_end):"No snapshot";
+    page=Math.max(0,Math.min(page,Math.ceil(filtered.length/PAGE_SIZE)-1));
+    const body=$("event-rows");body.replaceChildren();
+    for(const e of filtered.slice(page*PAGE_SIZE,(page+1)*PAGE_SIZE)){
+        const td=el("td");td.append(el("div",e.title||"(Untitled)","event-title"));
+        if(e.location)td.append(el("div",e.location,"muted"));
+        const details=el("details");add(details,el("summary","Details"),el("div","Event ID: "+e.id+"\n"+(e.description||""),"event-detail"));td.append(details);
+        const matches=el("td");for(const name of index.get(eventKey(e))||[])matches.append(badge(name,"good"));
+        if(!matches.children.length)matches.textContent="—";
+        body.append(add(el("tr"),td,el("td",e.calendar),el("td",dt(e.start)+(e.all_day?" (all day)": "")),el("td",dt(e.end)),matches));
+    }
+    if(!filtered.length)body.append(add(el("tr"),Object.assign(el("td","No events match this view.","empty"),{colSpan:5})));
+    $("page-info").textContent=filtered.length?((page*PAGE_SIZE+1)+"–"+Math.min((page+1)*PAGE_SIZE,filtered.length)+" of "+filtered.length):"0 events";
+    $("prev-page").disabled=page===0;$("next-page").disabled=(page+1)*PAGE_SIZE>=filtered.length;
+}
+function renderSettings(){
+    $("auth-info").textContent=data.google_connected?"Google Calendar API connection successful.":data.error||"Waiting for Google authorization.";
+    const key=JSON.stringify([data.config.revision,data.calendars]);
+    if(settingsDirty||key===settingsKey)return;
+    settingsKey=key;settingsRevision=data.config.revision;
+    $("poll-seconds").value=data.config.poll_seconds;$("lookahead-days").value=data.config.lookahead_days;
+    const holder=$("calendar-select");holder.replaceChildren();
+    const selected=new Set(data.config.calendar_ids);
+    const calendars=[...data.calendars];for(const id of selected){if(!calendars.some(c=>c.id===id))calendars.push({id,name:id,readable:false,access:"Missing"});}
+    for(const c of calendars){
+        const input=el("input");input.type="checkbox";input.value=c.id;input.checked=selected.has(c.id);input.disabled=!c.readable&&!input.checked;
+        const label=add(el("label"),input,el("span",c.name));
+        add(holder,add(el("div",null,"calendar-option"),label,badge(c.readable?c.access:"Unavailable",c.readable?"off":"warn")));
+    }
+    if(!calendars.length)holder.append(el("p","No calendars discovered yet. Authenticate and refresh.","muted"));
+}
+function render(){
+    renderOverview();
+    if(activeView==="rules")renderRules();
+    if(activeView==="events")renderEvents();
+    if(activeView==="settings")renderSettings();
+    $("refresh").disabled=data.refreshing;
+    $("refresh").textContent=data.refreshing?"Refreshing…":"Refresh now";
+}
+function openRule(rule){
+    if(!data)return;
+    editing=rule?.id||"";ruleRevision=data.config.revision;
+    $("rule-dialog-title").textContent=rule?"Edit rule":"Add rule";
+    $("rule-name").value=rule?.name||"";$("rule-field").value=rule?.field||"title";$("rule-match").value=rule?.match||"contains";$("rule-query").value=rule?.query||"";$("rule-enabled").checked=rule?.enabled||false;
+    const select=$("rule-calendar");select.replaceChildren(opt("","All selected calendars"));
+    for(const id of data.config.calendar_ids){select.append(opt(id,data.calendars.find(c=>c.id===id)?.name||id));}
+    if(rule?.calendar_id&&!Array.from(select.options).some(o=>o.value===rule.calendar_id))select.append(opt(rule.calendar_id,"Unavailable: "+rule.calendar_id));
+    select.value=rule?.calendar_id||"";$("rule-error").textContent="";$("rule-dialog").showModal();
+}
+$("add-rule").addEventListener("click",()=>openRule());
+for(const id of ["close-dialog","cancel-rule"])$(id).addEventListener("click",()=>$("rule-dialog").close());
+$("rule-form").addEventListener("submit",async e=>{
+    e.preventDefault();const b=e.target.querySelector("button[type=submit]");b.disabled=true;
+    const rule={id:editing,name:$("rule-name").value,calendar_id:$("rule-calendar").value,field:$("rule-field").value,match:$("rule-match").value,query:$("rule-query").value,enabled:$("rule-enabled").checked};
+    try{let rules=editing?data.config.rules.map(x=>x.id===editing?rule:x):[...data.config.rules,rule];
+        await saveConfig({...data.config,revision:ruleRevision,rules});$("rule-dialog").close();}
+    catch(err){$("rule-error").textContent=err.message;}finally{b.disabled=false;}
+});
+$("settings-form").addEventListener("change",()=>settingsDirty=true);
+$("settings-form").addEventListener("input",()=>settingsDirty=true);
+$("settings-form").addEventListener("submit",async e=>{
+    e.preventDefault();if(!data)return;
+    const calendar_ids=Array.from($("calendar-select").querySelectorAll("input:checked")).map(x=>x.value);
+    try{await saveConfig({...data.config,revision:settingsRevision,calendar_ids,poll_seconds:Number($("poll-seconds").value),lookahead_days:Number($("lookahead-days").value)});}
+    catch(err){notice(err.message,true);}
+});
+$("refresh").addEventListener("click",async()=>{try{await api("/api/refresh",{});notice("Refresh requested.");await load();}catch(e){notice(e.message,true);}});
+$("logout").addEventListener("click",async()=>{try{await api("/api/logout",{});location.replace("/");}catch(e){notice(e.message,true);}});
+$("password-form").addEventListener("submit",async e=>{e.preventDefault();try{await api("/api/password",{current:$("current-password").value,new:$("new-password").value});location.replace("/");}catch(err){notice(err.message,true);}});
+for(const id of ["event-search","event-calendar","event-matched"])$(id).addEventListener(id==="event-search"?"input":"change",()=>{page=0;renderEvents();});
+$("prev-page").addEventListener("click",()=>{page--;renderEvents();});$("next-page").addEventListener("click",()=>{page++;renderEvents();});
+load();setInterval(load,10000);setInterval(clockElements,1000);
