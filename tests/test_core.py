@@ -87,6 +87,27 @@ class CoreTests(unittest.TestCase):
     def test_incomplete_pagination_fails(self):
         sess=FakeSession([Response({"kind":"calendar#calendarList","items":[],"nextPageToken":"x"}),Response({},503)])
         with self.assertRaisesRegex(CalendarError,"503"):GoogleCalendar(lambda:"fake",sess).fetch(config(),NOW)
+    def test_google_event_colors_and_calendar_fallback(self):
+        rawcal={"id":CAL["id"],"summary":"Calendar","timeZone":CAL["timezone"],
+                "accessRole":"owner","backgroundColor":"#123ABC"}
+        raw={"id":"a","summary":"Event","start":{"dateTime":stamp(NOW)},"end":{"dateTime":stamp(NOW+timedelta(hours=1))}}
+        sess=FakeSession([
+            Response({"kind":"calendar#calendarList","items":[rawcal]}),
+            Response({"kind":"calendar#events","items":[raw,dict(raw,id="b",colorId="4"),dict(raw,id="c",colorId="bad")]}),
+            Response({"kind":"calendar#colors","event":{"4":{"background":"#EF1234"},"bad":{"background":"red;foo"}}})
+        ])
+        result=GoogleCalendar(lambda:"fake",sess).fetch(config(),NOW)
+        colors={e["id"]:e["color"] for e in result["events"]}
+        self.assertEqual(colors,{"a":"#123abc","b":"#ef1234","c":"#123abc"})
+        self.assertEqual(sess.calls[-1][0],"https://www.googleapis.com/calendar/v3/colors")
+    def test_color_failure_does_not_invalidate_events(self):
+        rawcal={"id":CAL["id"],"accessRole":"owner","backgroundColor":"#123456"}
+        raw={"id":"evt","colorId":"4","start":{"dateTime":stamp(NOW)},"end":{"dateTime":stamp(NOW+timedelta(hours=1))}}
+        sess=FakeSession([Response({"kind":"calendar#calendarList","items":[rawcal]}),
+                          Response({"kind":"calendar#events","items":[raw]}),Response({},403)])
+        result=GoogleCalendar(lambda:"fake",sess).fetch(config(),NOW)
+        self.assertEqual(len(result["events"]),1)
+        self.assertEqual(result["events"][0]["color"],"#123456")
     def test_malformed_list_fails(self):
         with self.assertRaises(CalendarError):
             GoogleCalendar(lambda:"fake",FakeSession([Response({})])).fetch(config(),NOW)

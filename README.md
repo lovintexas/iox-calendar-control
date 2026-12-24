@@ -1,4 +1,4 @@
-# IoX Calendar Control — 0.1.0 development preview
+# IoX Calendar Control — 0.1.1 development preview
 
 A standalone plugin for eisy/Polisy. It reads Google Calendar, matches events against user-defined rules, and reports each rule to IoX as a node. The local HTTPS dashboard shows the calendar list, actual fetched events, matching rules, next event, countdown, sync status, per-calendar counts and recent diagnostics.
 
@@ -7,14 +7,14 @@ A standalone plugin for eisy/Polisy. It reads Google Calendar, matches events ag
 1. Extract this source ZIP in a new development directory, then copy the source files into your Git repository. Do not overwrite an installed plugin's persistence, TLS keys, or logs. Commit and create a test store entry using the standard local plugin installation procedure. This package does not include store credentials or registration.
 2. The store entry must be configured for Google's OAuth provider and scope `https://www.googleapis.com/auth/calendar.readonly`. Configure the OAuth integration separately; it is not encoded into `server.json`. A Google Drive token from another plugin does not grant Calendar access. Authenticate from this plugin's Configuration page.
 3. HTTPS port **8780** is the default. Confirm it is unused and allow your trusted LAN to reach it. Keep it off the public Internet. `calendar_web.py` generates a local self-signed certificate/key in `persist/` on first launch; the browser will not trust it automatically. A certificate signed by your existing trusted CA may be installed as `persist/web.crt` and `persist/web.key` after stopping the plugin. Protect the private key.
-4. From the installed plugin directory (substitute the actual slot), set the password as the plugin owner:
+4. On a fresh installation, open the authenticated plugin Configuration page and copy its one-time web setup code. Open the HTTPS dashboard, create a password of at least 12 characters, and sign in as `admin`. The setup code expires after 15 minutes and cannot be reused; restart the plugin for a new code before password creation. A previously configured password is preserved across updates when the persistence directory is retained. Never share the setup code. For password recovery or if the Configuration page is unavailable, use SSH as the plugin owner:
 
    ```sh
    cd /var/eisyui/ns/plugin_N
    sudo -u plugin_N /usr/local/bin/python3.12 calendar_web.py set-password
    ```
 
-   The password is entered interactively and stored as a salted PBKDF2 hash in `persist/`. Restart if necessary; open `https://<eisy-ip>:8780/` and sign in as `admin`. The admin web password is independent of the IoX password.
+   The password is entered interactively and stored as a salted PBKDF2 hash in `persist/`. The admin web password is independent of the IoX password.
 
 5. The initial configuration selects no calendars and has no rules. After Google authorization, select the desired calendars on Settings and save. Inspect Events and the calendar breakdown. Add a rule in the dashboard, inspect it, and enable it when ready. No IoX variables or unrestricted ISY access are required.
 
@@ -38,12 +38,13 @@ Example IoX condition: **Data Valid is True AND Enabled is True AND Minutes Unti
 
 - Calendar discovery includes shared and hidden calendar-list entries when Google returns them; free/busy-only calendars cannot be selected for matching. Only explicitly selected calendars are fetched.
 - Google API requests expand recurring events, follow every next-page token, deduplicate within a calendar by event ID, and skip cancelled events. The window starts one day in the past and ends at the configured lookahead (default 30 days). Ongoing events are included because Google's lower bound filters by event end. All-day events use the calendar timezone and exclusive end date.
+- Event color dots display Google's event color, or the calendar's default color. Row shading and status labels reflect active, upcoming, ended, disabled, stale or error states independently. If the color palette cannot be retrieved, event synchronization continues using the calendar color. No additional OAuth scopes are required. Custom Google event labels beyond the standard colorId palette are not yet supported.
 - The Google fetch defaults to every 60 seconds; the rule clock evaluates every two seconds. Google connection failure, incomplete pagination, invalid responses, selected-calendar access loss, or stale/changed configuration invalidates the complete snapshot. Last-good events remain visible. Enabled nodes hold last reported Active/countdown on failure while Data Valid becomes false. An initial cached snapshot never becomes trusted until a successful live fetch.
 - Configuration, last-good snapshot, web password hash and self-signed certificate are stored locally in `persist/`; no OAuth credentials are exported to the dashboard or cache. The platform manages OAuth tokens. Snapshot content contains calendar titles, events and descriptions; protect backups and directory access. Tests do not send data to Google or IoX.
 - Limits: 100 rules, 250 calendars, 20,000 events, bounded requests. Exceeding a limit fails closed instead of truncating silently.
 
 ## Development status
 
-This is a first source build, tested offline against simulated calendar responses, node publishing and HTTPS authentication. Live SDK integration, OAuth registration, profile rendering, node registration and actual countdown behavior must be verified on eisy before deploying to Polisy. Existing CalendarRules remains separate; only connect new IoX programs after testing. This version uses a local SSH password setup rather than the final end-user self-service setup workflow.
+Version 0.1.0 was tested on eisy with live Google authorization, a matching event, and the IoX countdown node. Version 0.1.1 adds the one-time browser setup flow, event and status colors, a bounded process shutdown path and quieter TLS handshake handling. The new version is tested offline against simulated API responses, node publication, HTTPS authentication and STOP callback behavior; it must be tested on eisy before deploying to Polisy. Existing CalendarRules remains separate; only connect new IoX programs after testing.
 
 Run tests with `python3.12 -m unittest discover -s tests -v`.

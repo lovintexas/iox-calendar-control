@@ -6,6 +6,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import threading
 import sys
+import ssl
 from urllib.parse import urlsplit
 from web_security import WebAuth, init_password, tls_context
 
@@ -14,8 +15,9 @@ DATA = BASE / "persist"
 PORT = 8780
 COOKIE = "calendarcontrol_session"
 
-def start_web(runtime, *, host="0.0.0.0", port=PORT, directory=DATA, logger=None):
-    auth = WebAuth(directory)
+def start_web(runtime, *, host="0.0.0.0", port=PORT, directory=DATA, logger=None,
+              auth=None, on_setup_complete=None):
+    auth = auth or WebAuth(directory)
 
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.0"
@@ -83,9 +85,12 @@ def start_web(runtime, *, host="0.0.0.0", port=PORT, directory=DATA, logger=None
                 return self.static("style.css", "text/css; charset=utf-8")
             if path == "/login.js":
                 return self.static("login.js", "application/javascript; charset=utf-8")
+            if path == "/setup.js":
+                return self.static("setup.js", "application/javascript; charset=utf-8")
             csrf = auth.validate(self.session())
             if path == "/":
-                return self.static("dashboard.html" if csrf else "login.html", "text/html; charset=utf-8")
+                page = "dashboard.html" if csrf else "login.html" if auth.credentials() else "setup.html"
+                return self.static(page, "text/html; charset=utf-8")
             if not csrf:
                 return self.json(401, {"error": "Login required"})
             if path == "/app.js":
@@ -95,10 +100,22 @@ def start_web(runtime, *, host="0.0.0.0", port=PORT, directory=DATA, logger=None
             return self.json(404, {"error": "Not found"})
         def do_POST(self):
             try:
+                # Read the bounded request body before rejecting an origin so
+                # the TLS connection can deliver the error response cleanly.
+                body = self.body()
                 if not self.same_origin():
                     return self.json(403, {"error": "Origin rejected"})
                 path = urlsplit(self.path).path
-                body = self.body()
+                if path == "/api/setup":
+                    auth.complete_setup(self.client_address[0], body.get("code"),
+                                        body.get("password"), body.get("confirm"))
+                    if on_setup_complete:
+                        try:
+                            on_setup_complete()
+                        except Exception:
+                            if logger:
+                                logger.warning("Unable to refresh password setup documentation")
+                    return self.json(200, {"ok": True})
                 if path == "/api/login":
                     token, error = auth.login(self.client_address[0], body.get("username"), body.get("password"))
                     if error:
@@ -136,7 +153,14 @@ def start_web(runtime, *, host="0.0.0.0", port=PORT, directory=DATA, logger=None
                     logger.warning("Web request failed (%s)", type(exc).__name__)
                 return self.json(500, {"error": "Operation failed; check plugin log"})
     context = tls_context(directory)
-    httpd = ThreadingHTTPServer((host, port), Handler)
+    class HTTPS(ThreadingHTTPServer):
+        def handle_error(self, request, client_address):
+            # Untrusted certificates and abandoned handshakes are normal client
+            # failures; avoid a traceback every time a browser rejects the cert.
+            if isinstance(sys.exc_info()[1], (ssl.SSLError, TimeoutError, ConnectionResetError, BrokenPipeError)):
+                return
+            super().handle_error(request, client_address)
+    httpd = HTTPS((host, port), Handler)
     httpd.daemon_threads = True
     # TLS negotiation within each handler thread, not the main accept loop.
     original_setup = Handler.setup

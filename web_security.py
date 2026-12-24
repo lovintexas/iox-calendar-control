@@ -17,6 +17,7 @@ from calendar_core import atomic_json, read_json
 ITERATIONS = 600_000
 SESSION_SECONDS = 8 * 3600
 IDLE_SECONDS = 3600
+SETUP_SECONDS = 900
 
 class WebAuth:
     def __init__(self, directory):
@@ -26,6 +27,9 @@ class WebAuth:
         self.lock = threading.RLock()
         self.sessions = {}
         self.failures = {}
+        self.setup_failures = {}
+        self.setup_code = None
+        self.setup_expires = 0
 
     def credentials(self):
         return read_json(self.path, None)
@@ -39,6 +43,39 @@ class WebAuth:
             atomic_json(self.path, {"salt": salt.hex(), "hash": digest.hex(),
                                     "iterations": ITERATIONS, "generation": secrets.token_hex(16)})
             self.sessions.clear()
+            self.setup_code = None
+            self.setup_expires = 0
+
+    def issue_setup_code(self):
+        """Only the authenticated platform Configuration page receives this code."""
+        with self.lock:
+            if self.credentials():
+                return None
+            now = time.monotonic()
+            if self.setup_code is None or now >= self.setup_expires:
+                self.setup_code = "ioxsetup-" + secrets.token_urlsafe(18)
+                self.setup_expires = now + SETUP_SECONDS
+                self.setup_failures.clear()
+            return self.setup_code
+
+    def complete_setup(self, ip, code, password, confirm):
+        with self.lock:
+            if self.credentials():
+                raise ValueError("A web password already exists. Sign in instead.")
+            now = time.monotonic()
+            self.setup_failures = {k: v for k, v in self.setup_failures.items() if now-v[0] < 300}
+            if self.setup_failures.get(ip, (now, 0))[1] >= 5 or sum(v[1] for v in self.setup_failures.values()) >= 40:
+                raise ValueError("Too many attempts; try again in five minutes.")
+            if not self.setup_code or now >= self.setup_expires:
+                raise ValueError("Setup code expired. Restart the plugin to obtain a new code.")
+            if not isinstance(code, str) or len(code) > 128 or not hmac.compare_digest(code.encode(), self.setup_code.encode()):
+                at, count = self.setup_failures.get(ip, (now, 0))
+                self.setup_failures[ip] = (at, count+1)
+                raise ValueError("Incorrect setup code.")
+            if password != confirm:
+                raise ValueError("Passwords do not match.")
+            self.set_password(password)
+            self.setup_failures.clear()
 
     def check_password(self, password, creds):
         if not creds or not isinstance(password, str) or len(password) > 256:
@@ -55,7 +92,7 @@ class WebAuth:
                 return None, "Too many attempts; try again in five minutes."
             creds = self.credentials()
             if not creds:
-                return None, "Set the initial web password using the plugin's SSH setup command."
+                return None, "Create your web password on the setup page first."
             if username != "admin" or not self.check_password(password, creds):
                 at, count = self.failures.get(ip, (now, 0))
                 self.failures[ip] = (at, count + 1)

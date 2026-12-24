@@ -20,6 +20,7 @@ MAX_RULES = 100
 MAX_EVENTS = 20000
 MAX_CALENDARS = 250
 ADDRESS = re.compile(r"r[0-9a-f]{12}\Z")
+RGB_COLOR = re.compile(r"#[0-9a-fA-F]{6}\Z")
 GOOGLE_ROOT = "https://www.googleapis.com/calendar/v3"
 DEFAULT_CONFIG = {"revision": 0, "poll_seconds": 60, "lookahead_days": 30,
                   "calendar_ids": [], "rules": [], "retired": []}
@@ -154,9 +155,15 @@ def clean_event(raw, calendar):
         raise ValueError("Missing event ID")
     values = {key: str(raw.get(source) or "") for key, source in
               (("title", "summary"), ("location", "location"), ("description", "description"))}
+    color_id = raw.get("colorId")
     return {"id": event_id, "calendar_id": calendar["id"], "calendar": calendar["name"],
             "start": stamp(start), "end": stamp(end),
-            "all_day": "date" in raw["start"], **values}
+            "all_day": "date" in raw["start"],
+            "color_id": color_id if isinstance(color_id, str) else None,
+            "color": rgb_color(calendar.get("color")), **values}
+
+def rgb_color(value):
+    return value.lower() if isinstance(value, str) and RGB_COLOR.fullmatch(value) else None
 
 class GoogleCalendar:
     """Read-only REST API. An incomplete response is not a successful snapshot."""
@@ -165,6 +172,35 @@ class GoogleCalendar:
         self.session = session or requests.Session()
         if session is None:
             self.session.trust_env = False
+        self._event_colors = {}
+        self._color_retry_at = 0
+
+    def event_colors(self, token, deadline):
+        """Optional presentation metadata must never invalidate event state."""
+        now = time.monotonic()
+        remaining = deadline - now
+        if now < self._color_retry_at or remaining < 1:
+            return self._event_colors
+        self._color_retry_at = now + 300
+        try:
+            response = self.session.get(GOOGLE_ROOT + "/colors",
+                headers={"Authorization": "Bearer " + token, "Accept": "application/json"},
+                timeout=(min(3, remaining), min(3, remaining)), allow_redirects=False)
+            try:
+                if response.status_code != 200:
+                    return self._event_colors
+                data = response.json()
+                if not isinstance(data, dict) or data.get("kind") != "calendar#colors" or not isinstance(data.get("event"), dict):
+                    return self._event_colors
+                colors = {key: rgb_color(value.get("background"))
+                          for key, value in data["event"].items() if isinstance(value, dict)}
+                self._event_colors = {key: value for key, value in colors.items() if value}
+                self._color_retry_at = now + 86400
+            finally:
+                response.close()
+        except (requests.RequestException, ValueError, TypeError):
+            pass
+        return self._event_colors
 
     def pages(self, path, params, token, deadline, limit):
         result = []
@@ -232,6 +268,7 @@ class GoogleCalendar:
             access = raw.get("accessRole", "")
             calendars.append({"id": cid, "name": raw.get("summaryOverride") or raw.get("summary") or cid,
                               "timezone": raw.get("timeZone") or "UTC", "access": access,
+                              "color": rgb_color(raw.get("backgroundColor")),
                               "readable": access in ("reader", "writer", "owner"),
                               "primary": bool(raw.get("primary")), "hidden": bool(raw.get("hidden"))})
         calendars.sort(key=lambda cal: (not cal["primary"], cal["name"].casefold()))
@@ -268,6 +305,10 @@ class GoogleCalendar:
             events.extend(cleaned)
             if len(events) > MAX_EVENTS:
                 raise CalendarError("Too many events; reduce calendar selection or lookahead")
+        if any(e["color_id"] for e in events):
+            palette = self.event_colors(token, deadline)
+            for event in events:
+                event["color"] = palette.get(event["color_id"], event["color"])
         events.sort(key=lambda x: (x["start"], x["calendar_id"], x["id"]))
         return {"revision": config["revision"], "fetched_at": stamp(utcnow()),
                 "window_start": stamp(lower), "window_end": stamp(upper), "calendar_pages": discovery_pages,

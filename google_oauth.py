@@ -4,6 +4,8 @@ from udi_interface import OAuth, LOGGER
 
 class OAuthSecretFilter(logging.Filter):
     def filter(self, record):
+        if "ioxsetup-" in record.getMessage().casefold():
+            return False
         # SDK OAuth logs can contain credentials; do not persist SDK OAuth messages.
         if record.module == "oauth" or record.name.endswith(".oauth"):
             return False
