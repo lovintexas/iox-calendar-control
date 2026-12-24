@@ -15,6 +15,40 @@ function colorDescription(event) {
     if(!Object.hasOwn(event,"color_id"))return "Not available";
     return colorName(event.color_id||"default");
 }
+function ruleColorValue(){return $("rule-color-options").querySelector('input:checked')?.value||"";}
+function colorEntry(id, defaultColor=null){
+    const item=eventColors.find(c=>c[0]===id);
+    if(!item)return el("span","Select an event color");
+    const color=id==="default"?defaultColor:data?.snapshot?.event_colors?.[id]||item[2];
+    const label=coloredName({name:item[1],color});
+    if(!color){label.prepend(el("span",null,"google-color default-color"));}
+    return label;
+}
+function defaultRuleColor(){
+    const selected=$("rule-calendar").value;
+    const cid=selected||(data?.config.calendar_ids.length===1?data.config.calendar_ids[0]:null);
+    return data?.calendars.find(c=>c.id===cid)?.color||null;
+}
+function initRuleColorPicker(selected){
+    const holder=$("rule-color-options");holder.replaceChildren();
+    $("rule-color-picker").open=false;
+    for(const [id] of eventColors){
+        const input=el("input");input.type="radio";input.name="rule-color";input.value=id;input.checked=selected===id;
+        const choice=el("label",null,"color-choice");
+        const label=colorEntry(id,defaultRuleColor());label.classList.add("color-choice-label");
+        add(choice,input,label);holder.append(choice);
+        input.addEventListener("change",updateRuleField);
+        // Pointer selection closes the list; keyboard users can still move
+        // through choices with arrow keys using the native radio group.
+        choice.addEventListener("click",e=>{
+            if(e.detail>0){
+                e.preventDefault();
+                input.checked=true;updateRuleField();
+                $("rule-color-picker").open=false;$("rule-color-summary").focus();
+            }
+        });
+    }
+}
 function el(tag, value, className) {
     const node = document.createElement(tag);
     if (value !== undefined && value !== null) node.textContent = String(value);
@@ -220,12 +254,12 @@ function openRule(rule){
     editing=rule?.id||"";ruleRevision=data.config.revision;
     $("rule-dialog-title").textContent=rule?"Edit rule":"Add rule";
     $("rule-name").value=rule?.name||"";$("rule-field").value=rule?.field||"title";$("rule-match").value=rule?.match||"contains";$("rule-query").value=rule?.field==="color"?"":rule?.query||"";$("rule-enabled").checked=rule?.enabled||false;
-    $("rule-color").replaceChildren(opt("","Select an event color"),...eventColors.map(c=>opt(c[0],c[1])));
-    $("rule-color").value=rule?.field==="color"?rule.query:"";
     const select=$("rule-calendar");select.replaceChildren(opt("","All selected calendars"));
     for(const id of data.config.calendar_ids){select.append(opt(id,data.calendars.find(c=>c.id===id)?.name||id));}
     if(rule?.calendar_id&&!Array.from(select.options).some(o=>o.value===rule.calendar_id))select.append(opt(rule.calendar_id,"Unavailable: "+rule.calendar_id));
-    select.value=rule?.calendar_id||"";$("rule-error").textContent="";updateRuleField();$("rule-dialog").showModal();
+    select.value=rule?.calendar_id||"";
+    initRuleColorPicker(rule?.field==="color"?rule.query:"");
+    $("rule-error").textContent="";updateRuleField();$("rule-dialog").showModal();
 }
 function updateRuleField(){
     const isColor=$("rule-field").value==="color";
@@ -235,24 +269,28 @@ function updateRuleField(){
     $("rule-match").disabled=isColor;
     $("rule-query").disabled=isColor;
     $("rule-color-wrap").hidden=!isColor;
-    $("rule-color").disabled=!isColor;
-    const id=$("rule-color").value, item=eventColors.find(c=>c[0]===id);
-    const preview=$("rule-color-preview");
-    preview.replaceChildren();
-    if(isColor&&item){
-        const actual=data?.snapshot?.event_colors?.[id]||item[2];
-        preview.append(coloredName({name:item[1],color:actual}));
-        if(id==="default")preview.append(el("span"," · Events without an assigned color","muted"));
+    const choices=$("rule-color-options");
+    for(const input of choices.querySelectorAll("input")) input.disabled=!isColor;
+    const id=ruleColorValue();
+    $("rule-color-current").replaceChildren(colorEntry(id,defaultRuleColor()));
+    const defaultChoice=choices.querySelector('input[value="default"]')?.parentElement;
+    if(defaultChoice){
+        const label=colorEntry("default",defaultRuleColor());label.classList.add("color-choice-label");
+        defaultChoice.querySelector(".color-choice-label").replaceWith(label);
     }
 }
 $("rule-field").addEventListener("change",updateRuleField);
-$("rule-color").addEventListener("change",updateRuleField);
+$("rule-calendar").addEventListener("change",updateRuleField);
 $("add-rule").addEventListener("click",()=>openRule());
 for(const id of ["close-dialog","cancel-rule"])$(id).addEventListener("click",()=>$("rule-dialog").close());
 $("rule-form").addEventListener("submit",async e=>{
     e.preventDefault();const b=e.target.querySelector("button[type=submit]");b.disabled=true;
     const color=$("rule-field").value==="color";
-    const rule={id:editing,name:$("rule-name").value,calendar_id:$("rule-calendar").value,field:$("rule-field").value,match:color?"exact":$("rule-match").value,query:color?$("rule-color").value:$("rule-query").value,enabled:$("rule-enabled").checked};
+    if(color&&!ruleColorValue()){
+        $("rule-error").textContent="Select an event color.";
+        $("rule-color-picker").open=true;$("rule-color-options").querySelector("input")?.focus();b.disabled=false;return;
+    }
+    const rule={id:editing,name:$("rule-name").value,calendar_id:$("rule-calendar").value,field:$("rule-field").value,match:color?"exact":$("rule-match").value,query:color?ruleColorValue():$("rule-query").value,enabled:$("rule-enabled").checked};
     try{let rules=editing?data.config.rules.map(x=>x.id===editing?rule:x):[...data.config.rules,rule];
         await saveConfig({...data.config,revision:ruleRevision,rules});$("rule-dialog").close();}
     catch(err){$("rule-error").textContent=err.message;}finally{b.disabled=false;}

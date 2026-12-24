@@ -1,4 +1,4 @@
-# IoX Calendar Control — 0.1.2 development preview
+# IoX Calendar Control — 0.1.3 development preview
 
 A standalone plugin for eisy/Polisy. It reads Google Calendar, matches events against user-defined rules, and reports each rule to IoX as a node. The local HTTPS dashboard shows the calendar list, actual fetched events, matching rules, next event, countdown, sync status, per-calendar counts and recent diagnostics.
 
@@ -45,6 +45,6 @@ Example IoX condition: **Data Valid is True AND Enabled is True AND Minutes Unti
 
 ## Development status
 
-Version 0.1.0 was tested on eisy with live Google authorization, a matching event, and the IoX countdown node. Version 0.1.1 adds the one-time browser setup flow, event and status colors, a bounded process shutdown path and quieter TLS handshake handling; live shutdown, persistence, and event colors were tested on eisy. Version 0.1.2 adds event-color matching. The new version is tested offline against simulated API responses, node publication, HTTPS authentication and STOP callback behavior; it must be tested on eisy before deploying to Polisy. Existing CalendarRules remains separate; only connect new IoX programs after testing.
+Version 0.1.0 was tested on eisy with live Google authorization, a matching event, and the IoX countdown node. Version 0.1.1 adds the one-time browser setup flow, event and status colors, a bounded process shutdown path and quieter TLS handshake handling; live shutdown, persistence, and event colors were tested on eisy. Version 0.1.2 adds event-color matching. Version 0.1.3 adds a visual color picker with named swatches. The new version is tested offline against simulated API responses, node publication, HTTPS authentication and STOP callback behavior; it must be tested on eisy before deploying to Polisy. Existing CalendarRules remains separate; only connect new IoX programs after testing.
 
 Run tests with `python3.12 -m unittest discover -s tests -v`.
