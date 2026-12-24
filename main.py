@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Google Calendar Control plugin entry point."""
+"""IoX Calendar Control plugin entry point."""
 import atexit
 import signal
 import threading
@@ -44,7 +44,7 @@ def main():
                     with runtime.lock:
                         runtime.publisher = NodePublisher(poly, runtime)
                     poly.setCustomParamsDoc(
-                        "<h2>Google Calendar Control</h2>"
+                        "<h2>IoX Calendar Control</h2>"
                         "<p>Authorize Google Calendar using Authenticate on this Configuration page.</p>"
                         "<p>Open <strong>https://YOUR-EISY-IP:8780/</strong> to select calendars and create rules.</p>"
                         "<p>First-time setup: run <code>python3.12 calendar_web.py set-password</code> "

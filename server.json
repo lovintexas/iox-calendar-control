@@ -1,5 +1,5 @@
 {
-  "name": "Google Calendar Control",
+  "name": "IoX Calendar Control",
   "type": "python3",
   "executable": "main.py",
   "install": "install.sh",

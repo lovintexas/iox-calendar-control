@@ -1,4 +1,4 @@
-# Google Calendar Control — 0.1.0 development preview
+# IoX Calendar Control — 0.1.0 development preview
 
 A standalone plugin for eisy/Polisy. It reads Google Calendar, matches events against user-defined rules, and reports each rule to IoX as a node. The local HTTPS dashboard shows the calendar list, actual fetched events, matching rules, next event, countdown, sync status, per-calendar counts and recent diagnostics.
 

@@ -1,4 +1,4 @@
-# Google Calendar Control
+# IoX Calendar Control
 
 Authorize Google Calendar using **Authenticate** on this plugin's Configuration page. The OAuth integration must be registered for the read-only Calendar scope.
 

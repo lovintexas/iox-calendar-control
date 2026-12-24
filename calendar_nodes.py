@@ -42,7 +42,7 @@ class Controller(ManagedNode):
                driver("GV6", 2), driver("GV7", 56, -1)]
     commands = {}
     def __init__(self, poly, runtime):
-        super().__init__(poly, "controller", "controller", "Google Calendar Control")
+        super().__init__(poly, "controller", "controller", "IoX Calendar Control")
         self.runtime = runtime
     def refresh(self, command=None):
         self.runtime.request_refresh()

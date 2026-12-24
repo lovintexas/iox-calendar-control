@@ -1,4 +1,4 @@
-ND-calendarctrl-NAME = Google Calendar Control
+ND-calendarctrl-NAME = IoX Calendar Control
 ND-calendarrule-NAME = Calendar Rule
 ST-calendarctrl-ST-NAME = Connection
 ST-calendarctrl-GV1-NAME = Data Valid

@@ -128,7 +128,7 @@ def tls_context(directory):
             work = Path(work)
             cfg = work / "openssl.cnf"
             cfg.write_text("[req]\nprompt=no\ndistinguished_name=dn\nx509_extensions=ext\n"
-                           "[dn]\nCN=Google Calendar Control\n[ext]\n"
+                           "[dn]\nCN=IoX Calendar Control\n[ext]\n"
                            "basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\n"
                            "extendedKeyUsage=serverAuth\nsubjectAltName=" + san + "\n")
             subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-sha256",
