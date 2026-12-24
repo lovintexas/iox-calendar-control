@@ -23,6 +23,12 @@ ADDRESS = re.compile(r"r[0-9a-f]{12}\Z")
 RGB_COLOR = re.compile(r"#[0-9a-fA-F]{6}\Z")
 EVENT_COLOR_IDS = frozenset(str(i) for i in range(1, 12))
 DEFAULT_EVENT_COLOR = "default"
+# Canonical Google UI colors for backward-compatible legacy rules.
+LEGACY_EVENT_RGB = dict(zip(
+    map(str, range(1, 12)),
+    ("#7986cb", "#33b679", "#8e24aa", "#e67c73", "#f6bf26",
+     "#f4511e", "#039be5", "#616161", "#3f51b5", "#0b8043", "#d50000")
+))
 GOOGLE_ROOT = "https://www.googleapis.com/calendar/v3"
 DEFAULT_CONFIG = {"revision": 0, "poll_seconds": 60, "lookahead_days": 30,
                   "calendar_ids": [], "rules": [], "retired": []}
@@ -119,8 +125,13 @@ def normalize_config(raw, previous=None):
         if match not in ("contains", "exact"):
             raise ValueError("Invalid match method")
         query = string(rule.get("query"), 512, "match text")
-        if field == "color" and (match != "exact" or query not in EVENT_COLOR_IDS | {DEFAULT_EVENT_COLOR}):
-            raise ValueError("Select a valid Google event color (exact match)")
+        if field == "color":
+            if query.startswith("rgb:") and rgb_color(query[4:]):
+                query = "rgb:" + rgb_color(query[4:])
+            elif query not in EVENT_COLOR_IDS | {DEFAULT_EVENT_COLOR}:
+                raise ValueError("Select a valid Google event color (exact match)")
+            if match != "exact":
+                raise ValueError("Select a valid Google event color (exact match)")
         if type(enabled) is not bool:
             raise ValueError("Invalid enabled value")
         if enabled and calendar_id and calendar_id not in config["calendar_ids"]:
@@ -163,10 +174,16 @@ def clean_event(raw, calendar):
     color_id = raw.get("colorId")
     if color_id is not None and not isinstance(color_id, str):
         raise ValueError("Invalid event color ID")
+    label_id = raw.get("eventLabelId")
+    if label_id is not None and not isinstance(label_id, str):
+        raise ValueError("Invalid event label ID")
     return {"id": event_id, "calendar_id": calendar["id"], "calendar": calendar["name"],
             "start": stamp(start), "end": stamp(end),
             "all_day": "date" in raw["start"],
             "color_id": color_id or None,
+            "label_id": label_id or None,
+            "assigned_color": LEGACY_EVENT_RGB.get(color_id) if not label_id else None,
+            "label_name": None,
             "color": rgb_color(calendar.get("color")), **values}
 
 def rgb_color(value):
@@ -209,6 +226,51 @@ class GoogleCalendar:
             pass
         return self._event_colors
 
+    def get_json(self, path, params, token, deadline):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise CalendarError("Google refresh exceeded its time limit")
+        try:
+            response = self.session.get(GOOGLE_ROOT + path,
+                params=params, headers={"Authorization": "Bearer " + token,
+                                         "Accept": "application/json"},
+                timeout=(min(5, remaining), min(15, remaining)),
+                allow_redirects=False)
+        except requests.RequestException as exc:
+            raise CalendarError(f"Google connection failed ({type(exc).__name__})") from None
+        try:
+            if response.status_code != 200:
+                code = response.status_code
+                hint = {401: "Authenticate again", 403: "Check Calendar API permission and read-only scope",
+                        429: "Google rate limit"}.get(code, "Try again later")
+                raise CalendarError(f"Google HTTP {code}: {hint}")
+            data = response.json()
+        except ValueError:
+            raise CalendarError("Google returned invalid JSON") from None
+        finally:
+            response.close()
+        return data
+
+    def calendar_labels(self, path, token, deadline):
+        data = self.get_json(path, {"eventLabelVersion": 1}, token, deadline)
+        if not isinstance(data, dict) or data.get("kind") != "calendar#calendar":
+            raise CalendarError("Google returned invalid calendar label metadata")
+        props = data.get("labelProperties", {})
+        items = props.get("eventLabels", []) if isinstance(props, dict) else None
+        if not isinstance(items, list) or len(items) > 200:
+            raise CalendarError("Google returned invalid calendar label metadata")
+        labels = {}
+        for item in items:
+            if not isinstance(item, dict):
+                raise CalendarError("Google returned an invalid event label")
+            lid = item.get("id")
+            color = rgb_color(item.get("backgroundColor"))
+            name = item.get("name") or ""
+            if not isinstance(lid, str) or not lid or lid in labels or not color or not isinstance(name, str):
+                raise CalendarError("Google returned an invalid event label")
+            labels[lid] = {"id": lid, "color": color, "name": name[:50]}
+        return labels
+
     def pages(self, path, params, token, deadline, limit):
         result = []
         seen = set()
@@ -217,25 +279,7 @@ class GoogleCalendar:
             remaining = deadline - time.monotonic()
             if remaining <= 0 or pages >= 200:
                 raise CalendarError("Google refresh exceeded its time or page limit")
-            try:
-                response = self.session.get(GOOGLE_ROOT + path,
-                    params=params, headers={"Authorization": "Bearer " + token,
-                                             "Accept": "application/json"},
-                    timeout=(min(5, remaining), min(15, remaining)),
-                    allow_redirects=False)
-            except requests.RequestException as exc:
-                raise CalendarError(f"Google connection failed ({type(exc).__name__})") from None
-            try:
-                if response.status_code != 200:
-                    code = response.status_code
-                    hint = {401: "Authenticate again", 403: "Check Calendar API permission and read-only scope",
-                            429: "Google rate limit"}.get(code, "Try again later")
-                    raise CalendarError(f"Google HTTP {code}: {hint}")
-                data = response.json()
-            except ValueError:
-                raise CalendarError("Google returned invalid JSON") from None
-            finally:
-                response.close()
+            data = self.get_json(path, params, token, deadline)
             expected_kind = "calendar#calendarList" if path == "/users/me/calendarList" else "calendar#events"
             if not isinstance(data, dict) or data.get("kind") != expected_kind or not isinstance(data.get("items", []), list):
                 raise CalendarError("Google returned an invalid list")
@@ -288,19 +332,44 @@ class GoogleCalendar:
         upper = now + timedelta(days=config["lookahead_days"])
         events = []
         counts = []
+        event_labels = []
         for cid in selected:
             cal = by_id.get(cid)
             if not cal or not cal["readable"]:
                 raise CalendarError("A selected calendar is missing or unreadable. Review the calendar selection.")
             try:
-                raw_events, pages = self.pages("/calendars/" + quote(cid, safe="") + "/events",
+                path = "/calendars/" + quote(cid, safe="")
+                raw_events, pages = self.pages(path + "/events",
                     {"timeMin": stamp(lower), "timeMax": stamp(upper), "singleEvents": "true",
-                     "showDeleted": "false", "orderBy": "startTime", "maxResults": 2500},
+                     "showDeleted": "false", "orderBy": "startTime", "maxResults": 2500,
+                     "eventLabelVersion": 1},
                     token, deadline, MAX_EVENTS - len(events))
+                color_rules = any(r["enabled"] and r["field"] == "color" and
+                                  (not r["calendar_id"] or r["calendar_id"] == cid)
+                                  for r in config["rules"])
+                try:
+                    labels = self.calendar_labels(path, token, deadline)
+                    labels_available = True
+                except CalendarError:
+                    if color_rules:
+                        raise CalendarError("Event color palette unavailable; previous rule state retained") from None
+                    labels = {}
+                    labels_available = False
+                event_labels.append({"calendar_id": cid, "labels": list(labels.values()),
+                                     "available": labels_available})
                 unique = {}
                 for raw in raw_events:
                     item = clean_event(raw, cal)
                     if item is not None:
+                        if item["label_id"]:
+                            label = labels.get(item["label_id"])
+                            if label:
+                                item.update(assigned_color=label["color"], color=label["color"],
+                                            label_name=label["name"] or None)
+                            elif color_rules:
+                                raise CalendarError("Unknown assigned event color; previous rule state retained")
+                            else:
+                                item["color"] = None
                         unique[item["id"]] = item
                 cleaned = list(unique.values())
             except (ValueError, TypeError, KeyError) as exc:
@@ -312,15 +381,16 @@ class GoogleCalendar:
             events.extend(cleaned)
             if len(events) > MAX_EVENTS:
                 raise CalendarError("Too many events; reduce calendar selection or lookahead")
-        if any(e["color_id"] for e in events):
+        if any(e["color_id"] and not e["label_id"] for e in events):
             palette = self.event_colors(token, deadline)
             for event in events:
-                event["color"] = palette.get(event["color_id"], event["color"])
+                if not event["label_id"]:
+                    event["color"] = palette.get(event["color_id"], event["color"])
         events.sort(key=lambda x: (x["start"], x["calendar_id"], x["id"]))
         return {"revision": config["revision"], "fetched_at": stamp(utcnow()),
                 "window_start": stamp(lower), "window_end": stamp(upper), "calendar_pages": discovery_pages,
                 "calendars": calendars, "counts": counts, "events": events,
-                "event_colors": dict(self._event_colors)}
+                "event_colors": dict(self._event_colors), "event_labels": event_labels}
 
 def matches(rule, event):
     if rule["calendar_id"] and rule["calendar_id"] != event["calendar_id"]:
@@ -331,7 +401,18 @@ def matches(rule, event):
         if "color_id" not in event:
             return False
         color = event["color_id"]
-        return color is None if rule["query"] == DEFAULT_EVENT_COLOR else color == rule["query"]
+        label = event.get("label_id")
+        query = rule["query"]
+        if query == DEFAULT_EVENT_COLOR:
+            return color is None and not label
+        # A label supersedes legacy colorId when both are supplied.
+        # RGB rules match explicit assignments only, never the calendar default.
+        assigned = event.get("assigned_color") if label else LEGACY_EVENT_RGB.get(color)
+        if query.startswith("rgb:"):
+            return assigned == query[4:]
+        if label:
+            return assigned == LEGACY_EVENT_RGB.get(query)
+        return color == query
     keys = ("title", "location", "description") if rule["field"] == "any" else (rule["field"],)
     needle = rule["query"].casefold()
     for key in keys:

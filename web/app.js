@@ -10,16 +10,52 @@ const eventColors = [
     ["6","Tangerine","#f4511e"],["7","Peacock","#039be5"],["8","Graphite","#616161"],
     ["9","Blueberry","#3f51b5"],["10","Basil","#0b8043"],["11","Tomato","#d50000"]
 ];
-function colorName(id) {return eventColors.find(c=>c[0]===id)?.[1]||"Color "+id;}
+// Google may omit names for its 24 built-in swatches. These names are
+// just display fallbacks; IDs and available custom colors come from Google.
+const extraColorNames = {
+    "#ad1457":"Beetroot", "#d81b60":"Cherry Blossom", "#ef6c00":"Pumpkin",
+    "#f09300":"Mango", "#e4c441":"Citron", "#c0ca33":"Avocado",
+    "#7cb342":"Pistachio", "#009688":"Eucalyptus", "#4285f4":"Cobalt",
+    "#b39ddb":"Wisteria", "#9e69af":"Amethyst", "#795548":"Cocoa", "#a79b8e":"Birch"
+};
+function colorOptions(calendarId=""){
+    const choices=[...eventColors];
+    const known=new Set(eventColors.map(c=>c[2]));
+    const selected=new Set(data?.config?.calendar_ids||[]);
+    for(const entry of data?.snapshot?.event_labels||[]){
+        if(!selected.has(entry.calendar_id)||(calendarId&&entry.calendar_id!==calendarId))continue;
+        for(const label of entry.labels||[]){
+            if(!/^#[0-9a-f]{6}$/.test(label.color)||known.has(label.color))continue;
+            known.add(label.color);
+            choices.push(["rgb:"+label.color,label.name||extraColorNames[label.color]||"Custom "+label.color.toUpperCase(),label.color]);
+        }
+    }
+    return choices;
+}
+function colorInfo(id, calendarId=""){
+    const item=colorOptions(calendarId).find(c=>c[0]===id);
+    if(item)return item;
+    if(/^rgb:#[0-9a-f]{6}$/.test(id)){
+        const rgb=id.slice(4);
+        return [id,extraColorNames[rgb]||"Custom "+rgb.toUpperCase(),rgb];
+    }
+    return null;
+}
+function colorName(id,calendarId=""){return colorInfo(id,calendarId)?.[1]||"Color "+id;}
 function colorDescription(event) {
+    if(event.label_id){
+        if(!event.assigned_color)return "Unknown assigned color";
+        const legacy=eventColors.find(c=>c[2]===event.assigned_color);
+        return event.label_name||legacy?.[1]||colorName("rgb:"+event.assigned_color,event.calendar_id);
+    }
     if(!Object.hasOwn(event,"color_id"))return "Not available";
     return colorName(event.color_id||"default");
 }
 function ruleColorValue(){return $("rule-color-options").querySelector('input:checked')?.value||"";}
 function colorEntry(id, defaultColor=null){
-    const item=eventColors.find(c=>c[0]===id);
+    const item=colorInfo(id,$("rule-calendar").value);
     if(!item)return el("span","Select an event color");
-    const color=id==="default"?defaultColor:data?.snapshot?.event_colors?.[id]||item[2];
+    const color=id==="default"?defaultColor:item[2];
     const label=coloredName({name:item[1],color});
     if(!color){label.prepend(el("span",null,"google-color default-color"));}
     return label;
@@ -32,7 +68,12 @@ function defaultRuleColor(){
 function initRuleColorPicker(selected){
     const holder=$("rule-color-options");holder.replaceChildren();
     $("rule-color-picker").open=false;
-    for(const [id] of eventColors){
+    const choices=colorOptions($("rule-calendar").value);
+    if(selected&&!choices.some(c=>c[0]===selected)){
+        const saved=colorInfo(selected);
+        if(saved)choices.push(saved);
+    }
+    for(const [id] of choices){
         const input=el("input");input.type="radio";input.name="rule-color";input.value=id;input.checked=selected===id;
         const choice=el("label",null,"color-choice");
         const label=colorEntry(id,defaultRuleColor());label.classList.add("color-choice-label");
@@ -171,7 +212,7 @@ function renderRules() {
         const labels=el("div",null,"badges");
         labels.append(badge(...status));
         labels.append(badge(data.node_error?"IoX error":node?"IoX status reported":"Node pending",data.node_error?"bad":node?"off":"warn"));
-        const criterion=rule.field==="color"?"Event color is "+colorName(rule.query):rule.field+" "+rule.match+" “"+rule.query+"”";
+        const criterion=rule.field==="color"?"Event color is "+colorName(rule.query,rule.calendar_id):rule.field+" "+rule.match+" “"+rule.query+"”";
         add(left,labels,el("h2",rule.name),el("p",criterion,"muted"),el("p",rule.calendar_id?calNames.get(rule.calendar_id)||rule.calendar_id:"All selected calendars","muted"),el("code",rule.id));
         const right=el("div",null,"rule-next");
         if(r&&valid){add(right,el("span",r.count+" matched in fetched window","muted"));
@@ -280,7 +321,9 @@ function updateRuleField(){
     }
 }
 $("rule-field").addEventListener("change",updateRuleField);
-$("rule-calendar").addEventListener("change",updateRuleField);
+$("rule-calendar").addEventListener("change",()=>{
+    initRuleColorPicker(ruleColorValue());updateRuleField();
+});
 $("add-rule").addEventListener("click",()=>openRule());
 for(const id of ["close-dialog","cancel-rule"])$(id).addEventListener("click",()=>$("rule-dialog").close());
 $("rule-form").addEventListener("submit",async e=>{

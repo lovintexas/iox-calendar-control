@@ -76,7 +76,8 @@ class CoreTests(unittest.TestCase):
             Response({"kind":"calendar#calendarList","items":[rawcal],"nextPageToken":"p2"}),
             Response({"kind":"calendar#calendarList","items":[raw2]}),
             Response({"kind":"calendar#events","items":[raw],"nextPageToken":"e2"}),
-            Response({"kind":"calendar#events","items":[dict(raw,id="evt2"),raw,{"status":"cancelled"}]})
+            Response({"kind":"calendar#events","items":[dict(raw,id="evt2"),raw,{"status":"cancelled"}]}),
+            Response({"kind":"calendar#calendar"})
         ])
         result=GoogleCalendar(lambda:"fake",sess).fetch(config(),NOW)
         self.assertEqual(len(result["calendars"]),2);self.assertEqual(len(result["events"]),2)
@@ -94,6 +95,7 @@ class CoreTests(unittest.TestCase):
         sess=FakeSession([
             Response({"kind":"calendar#calendarList","items":[rawcal]}),
             Response({"kind":"calendar#events","items":[raw,dict(raw,id="b",colorId="4"),dict(raw,id="c",colorId="bad")]}),
+            Response({"kind":"calendar#calendar"}),
             Response({"kind":"calendar#colors","event":{"4":{"background":"#EF1234"},"bad":{"background":"red;foo"}}})
         ])
         result=GoogleCalendar(lambda:"fake",sess).fetch(config(),NOW)
@@ -104,7 +106,7 @@ class CoreTests(unittest.TestCase):
         rawcal={"id":CAL["id"],"accessRole":"owner","backgroundColor":"#123456"}
         raw={"id":"evt","colorId":"4","start":{"dateTime":stamp(NOW)},"end":{"dateTime":stamp(NOW+timedelta(hours=1))}}
         sess=FakeSession([Response({"kind":"calendar#calendarList","items":[rawcal]}),
-                          Response({"kind":"calendar#events","items":[raw]}),Response({},403)])
+                          Response({"kind":"calendar#events","items":[raw]}),Response({"kind":"calendar#calendar"}),Response({},403)])
         result=GoogleCalendar(lambda:"fake",sess).fetch(config(),NOW)
         self.assertEqual(len(result["events"]),1)
         self.assertEqual(result["events"][0]["color"],"#123456")
@@ -141,6 +143,85 @@ class CoreTests(unittest.TestCase):
         bad=copy.deepcopy(cfg);bad["rules"][0]["match"]="contains"
         with self.assertRaisesRegex(ValueError,"color"):
             normalize_config(bad)
+    def test_expanded_colors_and_legacy_compatibility(self):
+        cfg=config()
+        cfg["rules"][0].update(field="color",match="exact",query="4")
+        for name,query in (("Cherry Blossom","rgb:#D81B60"),("Custom","rgb:#aa00ff"),
+                           ("Default","default"),("Flamingo RGB","rgb:#e67c73")):
+            cfg["rules"].append(dict(cfg["rules"][0],id="",name=name,query=query))
+        cfg=normalize_config(cfg)
+        rawcal={"id":CAL["id"],"accessRole":"owner","backgroundColor":"#d81b60"}
+        raw={"id":"default","start":{"dateTime":stamp(NOW)},"end":{"dateTime":stamp(NOW+timedelta(hours=1))}}
+        labels=[
+            {"id":"flamingo","backgroundColor":"#e67c73"},
+            {"id":"pink","backgroundColor":"#D81B60"},
+            {"id":"custom","backgroundColor":"#AA00FF","name":"My custom purple"}
+        ]
+        sess=FakeSession([
+            Response({"kind":"calendar#calendarList","items":[rawcal]}),
+            Response({"kind":"calendar#events","items":[raw,
+                       dict(raw,id="f",eventLabelId="flamingo",colorId="4"),
+                       dict(raw,id="f2",eventLabelId="flamingo"),
+                       dict(raw,id="pink",eventLabelId="pink"),
+                       dict(raw,id="custom",eventLabelId="custom")]}),
+            Response({"kind":"calendar#calendar","labelProperties":{"eventLabels":labels}})
+        ])
+        snap=GoogleCalendar(lambda:"fake",sess).fetch(cfg,NOW)
+        self.assertEqual(sess.calls[1][1]["params"]["eventLabelVersion"],1)
+        self.assertEqual(sess.calls[2][1]["params"]["eventLabelVersion"],1)
+        self.assertEqual(len(snap["event_labels"][0]["labels"]),3)
+        self.assertEqual(cfg["rules"][1]["query"],"rgb:#d81b60")
+        events={e["id"]:e for e in snap["events"]}
+        self.assertEqual(events["pink"]["color"],"#d81b60")
+        self.assertEqual(events["custom"]["label_name"],"My custom purple")
+        results, count=evaluate(cfg,snap["events"],NOW)
+        self.assertEqual([r["count"] for r in results],[2,1,1,1,2])
+        self.assertEqual(count,5)
+        self.assertEqual(results[3]["matches"][0]["id"],"default")
+
+    def test_color_rules_fail_closed_when_labels_unavailable(self):
+        cfg=config()
+        cfg["rules"][0].update(field="color",match="exact",query="rgb:#d81b60")
+        cfg=normalize_config(cfg)
+        rawcal={"id":CAL["id"],"accessRole":"owner"}
+        raw={"id":"event","eventLabelId":"unknown","start":{"dateTime":stamp(NOW)},
+             "end":{"dateTime":stamp(NOW+timedelta(hours=1))}}
+        for metadata in (Response({},403),Response({"kind":"calendar#calendar"})):
+            sess=FakeSession([Response({"kind":"calendar#calendarList","items":[rawcal]}),
+                              Response({"kind":"calendar#events","items":[raw]}),metadata])
+            with self.assertRaisesRegex(CalendarError,"previous rule state retained"):
+                GoogleCalendar(lambda:"fake",sess).fetch(cfg,NOW)
+        sess=FakeSession([Response({"kind":"calendar#calendarList","items":[rawcal]}),
+                          Response({"kind":"calendar#events","items":[raw]}),Response({},403)])
+        snapshot=GoogleCalendar(lambda:"fake",sess).fetch(config(),NOW)
+        self.assertFalse(snapshot["event_labels"][0]["available"])
+        self.assertIsNone(snapshot["events"][0]["assigned_color"])
+        cfg["rules"][0]["query"]="default"
+        self.assertEqual(evaluate(cfg,snapshot["events"],NOW)[0][0]["count"],0)
+
+    def test_label_ids_are_calendar_scoped_and_rgb_match_cross_calendar(self):
+        cfg=config()
+        cfg["calendar_ids"].append("second")
+        cfg["rules"][0].update(field="color",match="exact",query="rgb:#d81b60")
+        cfg["rules"].append(dict(cfg["rules"][0],id="",name="Only first",calendar_id=CAL["id"]))
+        cfg=normalize_config(cfg)
+        raw={"id":"event","eventLabelId":"shared-label","start":{"dateTime":stamp(NOW)},
+             "end":{"dateTime":stamp(NOW+timedelta(hours=1))}}
+        sess=FakeSession([Response({"kind":"calendar#calendarList","items":[
+            {"id":CAL["id"],"accessRole":"owner"},{"id":"second","accessRole":"reader"}]}),
+            Response({"kind":"calendar#events","items":[raw]}),
+            Response({"kind":"calendar#calendar","labelProperties":{"eventLabels":[
+                {"id":"shared-label","backgroundColor":"#d81b60"}]}}),
+            Response({"kind":"calendar#events","items":[raw,dict(raw,id="pink",eventLabelId="different-label")]}),
+            Response({"kind":"calendar#calendar","labelProperties":{"eventLabels":[
+                {"id":"shared-label","backgroundColor":"#aa00ff"},
+                {"id":"different-label","backgroundColor":"#d81b60"}]}})
+        ])
+        snapshot=GoogleCalendar(lambda:"fake",sess).fetch(cfg,NOW)
+        results,count=evaluate(cfg,snapshot["events"],NOW)
+        self.assertEqual([r["count"] for r in results],[2,1])
+        self.assertEqual(count,2)
+
     def test_malformed_list_fails(self):
         with self.assertRaises(CalendarError):
             GoogleCalendar(lambda:"fake",FakeSession([Response({})])).fetch(config(),NOW)
