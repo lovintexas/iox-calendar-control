@@ -77,6 +77,14 @@ class SetupNotices:
             return
         self._notices[key] = message
 
+    def _dashboard_link(self):
+        if not self.dashboard_url:
+            return f"the device's HTTPS port {self.port}"
+        # The URL originates from local_dashboard_url, not from a user-supplied
+        # HTML field. Escape both href and text for the platform's HTML notices.
+        url = html.escape(self.dashboard_url, quote=True)
+        return '<a href="' + url + '" target="_blank" rel="noopener noreferrer">' + url + '</a>'
+
     def _help(self, state, code, dashboard_running=True):
         if state == "configured":
             setup = "<p>Web password is configured. Sign in as admin on the dashboard.</p>"
@@ -91,11 +99,7 @@ class SetupNotices:
         if not dashboard_running:
             access = "<p>Web dashboard is not running. Start the plugin and check its logs if necessary.</p>"
         elif self.dashboard_url:
-            url = html.escape(self.dashboard_url, quote=True)
-            access = (
-                '<p><a href="' + url + '" target="_blank" rel="noopener noreferrer">' +
-                'Open IoX Calendar Control dashboard: ' + url + '</a></p>'
-            )
+            access = "<p>Open IoX Calendar Control dashboard: " + self._dashboard_link() + "</p>"
         else:
             access = f"<p>Open HTTPS port {self.port} on the same device address you use for the plugin manager.</p>"
         document = (
@@ -124,26 +128,25 @@ class SetupNotices:
             if dashboard_running:
                 self.auth.issue_setup_code()
             self._started = True
-        if dashboard_running:
-            access = ("Open IoX Calendar Control dashboard: " + self.dashboard_url
-                      if self.dashboard_url else
-                      f"Open IoX Calendar Control dashboard on HTTPS port {self.port} "
-                      "at the same device address as the plugin manager.")
-        else:
-            access = "Web dashboard failed to start. Check the plugin log and HTTPS port configuration."
+        # Remove the separate dashboard notice used by v0.1.6. The setup
+        # link and short-lived code now appear in one notice until completion.
+        self._notice(DASHBOARD_NOTICE, None)
+        if not dashboard_running:
             self.auth.invalidate_setup_code()
-        self._notice(DASHBOARD_NOTICE, access)
         state, code = self.auth.setup_status()
         if not dashboard_running:
-            message = None
+            message = "Web dashboard failed to start. Check the plugin log and HTTPS port configuration."
         elif state == "active":
             message = (
-                "Create your web password: open the dashboard using the address in the Overview "
-                "and enter this one-time setup code: " + code + ". Expires 15 minutes after generation. "
-                "Use a trusted local network."
+                "Create your web password at " + self._dashboard_link() +
+                ". One-time setup code: " + html.escape(code) +
+                ". Expires 15 minutes after generation. Use a trusted local network."
             )
         elif state == "expired":
-            message = "Web setup code expired. Restart this plugin to obtain a fresh one-time code."
+            message = (
+                "Web setup code expired. Restart this plugin to obtain a fresh one-time code, "
+                "then create your web password at " + self._dashboard_link() + "."
+            )
         else:
             message = None
         self._notice(WEB_NOTICE, message)

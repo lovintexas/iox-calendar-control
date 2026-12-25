@@ -49,7 +49,8 @@ class SetupNoticeTests(unittest.TestCase):
         self.assertIn(code, self.poly.Notices[WEB_NOTICE])
         self.assertIn(code, self.poly.doc)
         self.assertIn("Authenticate", self.poly.Notices[AUTH_NOTICE])
-        self.assertIn(self.url, self.poly.Notices[DASHBOARD_NOTICE])
+        self.assertNotIn(DASHBOARD_NOTICE, self.poly.Notices)
+        self.assertIn('href="' + self.url + '"', self.poly.Notices[WEB_NOTICE])
         self.assertIn('href="' + self.url + '"', self.poly.doc)
         writes = len(self.poly.Notices.writes)
         self.notices.sync(True)
@@ -62,7 +63,8 @@ class SetupNoticeTests(unittest.TestCase):
         self.assertIn(AUTH_NOTICE, self.poly.Notices)
         self.notices.sync(False)
         self.assertNotIn(AUTH_NOTICE, self.poly.Notices)
-        self.assertIn(self.url, self.poly.Notices[DASHBOARD_NOTICE])
+        self.assertNotIn(DASHBOARD_NOTICE, self.poly.Notices)
+        self.assertIn('href="' + self.url + '"', self.poly.doc)
         self.assertEqual(self.poly.Notices["unrelated"], "Keep me")
 
     def test_expiry_scrubs_code_and_requires_restart(self):
@@ -86,6 +88,7 @@ class SetupNoticeTests(unittest.TestCase):
 
     def test_existing_credentials_and_authorization_do_not_post_setup(self):
         self.auth.set_password("existing secure password")
+        self.poly.Notices[DASHBOARD_NOTICE] = "stale dashboard link"
         self.poly.Notices[WEB_NOTICE] = "stale setup"
         self.poly.Notices[AUTH_NOTICE] = "stale auth"
         self.notices.sync(False)
@@ -93,7 +96,8 @@ class SetupNoticeTests(unittest.TestCase):
         self.assertNotIn(WEB_NOTICE, self.poly.Notices)
         self.assertNotIn(AUTH_NOTICE, self.poly.Notices)
         self.assertIn("Web password is configured", self.poly.doc)
-        self.assertIn(self.url, self.poly.Notices[DASHBOARD_NOTICE])
+        self.assertNotIn(DASHBOARD_NOTICE, self.poly.Notices)
+        self.assertIn('href="' + self.url + '"', self.poly.doc)
 
     def test_stop_revokes_code_and_cleans_only_own_notices(self):
         self.notices.sync(True)
@@ -109,11 +113,22 @@ class SetupNoticeTests(unittest.TestCase):
 
     def test_dashboard_start_failure_does_not_issue_setup_code(self):
         self.notices.sync(True, dashboard_running=False)
-        self.assertNotIn(WEB_NOTICE, self.poly.Notices)
+        self.assertNotIn(DASHBOARD_NOTICE, self.poly.Notices)
         self.assertIsNone(self.auth.setup_code)
-        self.assertIn("failed to start", self.poly.Notices[DASHBOARD_NOTICE])
+        self.assertIn("failed to start", self.poly.Notices[WEB_NOTICE])
+        self.assertNotIn("ioxsetup-", self.poly.Notices[WEB_NOTICE])
         self.assertNotIn(self.url, self.poly.doc)
         self.assertIn(AUTH_NOTICE, self.poly.Notices)
+
+    def test_one_combined_setup_notice_when_google_already_authorized(self):
+        self.notices.sync(False)
+        self.assertEqual(set(self.poly.Notices), {"unrelated", WEB_NOTICE})
+        self.assertIn(self.auth.setup_code, self.poly.Notices[WEB_NOTICE])
+        self.assertIn('href="' + self.url + '"', self.poly.Notices[WEB_NOTICE])
+        self.auth.set_password("existing secure password")
+        self.notices.sync(False)
+        self.assertEqual(set(self.poly.Notices), {"unrelated"})
+        self.assertIn('href="' + self.url + '"', self.poly.doc)
 
     def test_dashboard_url_uses_private_ip_and_configured_port(self):
         with patch("setup_notices.socket.socket") as sock:
