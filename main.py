@@ -11,8 +11,9 @@ from calendar_nodes import NodePublisher
 from calendar_web import start_web, PORT
 from google_oauth import CalendarOAuth, install_oauth_log_filter
 from web_security import WebAuth
+from setup_notices import SetupNotices
 
-VERSION = "0.1.4"
+VERSION = "0.1.5"
 BASE = Path(__file__).resolve().parent
 LOGGER = udi_interface.LOGGER
 
@@ -24,6 +25,9 @@ def main():
     runtime = Runtime(BASE / "persist", GoogleCalendar(oauth.getAccessToken), logger=LOGGER)
     auth = WebAuth(BASE / "persist")
     lifecycle_lock = threading.RLock()
+    notices = SetupNotices(poly, auth, LOGGER)
+    notice_stop = threading.Event()
+    notice_thread = None
     web_server = None
     stopped = False
     exiting = threading.Event()
@@ -36,27 +40,24 @@ def main():
         oauth.oauthHandler(*args)
         runtime.request_refresh()
 
-    def publish_config_doc():
+    def publish_setup_notices():
         with lifecycle_lock:
-            if stopped:
+            if stopped or notice_thread is None:
                 return
-            code = auth.issue_setup_code()
-            setup = (
-                "<p>First-time web setup: open the dashboard and enter this one-time code "
-                "(expires after 15 minutes). Restart the plugin for a fresh code if needed.</p>"
-                "<p><strong><code>" + code + "</code></strong></p>"
-                if code else "<p>Web password is configured. Sign in as admin on the dashboard.</p>"
-            )
-            poly.setCustomParamsDoc(
-                "<h2>IoX Calendar Control</h2>"
-                "<p>Authorize Google Calendar using Authenticate on this Configuration page.</p>"
-                "<p>Open <strong>https://YOUR-EISY-IP:8780/</strong> to select calendars and create rules.</p>"
-                + setup +
-                "<p>No unrestricted IoX access is required. Use a trusted local network. "
-                "For password recovery, run <code>python3.12 calendar_web.py set-password</code> as the plugin owner.</p>"
-            )
+            with runtime.lock:
+                authorization_required = runtime.authorization_required
+            install_oauth_log_filter()
+            notices.sync(authorization_required)
+
+    def notice_loop():
+        while not notice_stop.wait(3):
+            try:
+                publish_setup_notices()
+            except Exception as exc:
+                LOGGER.warning("Setup status check failed (%s)", type(exc).__name__)
 
     def config_done(*args):
+        nonlocal notice_thread
         with lifecycle_lock:
             if stopped:
                 return
@@ -69,10 +70,13 @@ def main():
                     LOGGER.info("Calendar Control controller initialized")
                 except Exception as exc:
                     LOGGER.warning("Controller initialization failed (%s)", type(exc).__name__)
+            if notice_thread is None:
+                notice_thread = threading.Thread(target=notice_loop, name="CalendarSetupNotices", daemon=True)
+                notice_thread.start()
             try:
-                publish_config_doc()
+                publish_setup_notices()
             except Exception as exc:
-                LOGGER.warning("Configuration help publication failed (%s)", type(exc).__name__)
+                LOGGER.warning("Setup notices publication failed (%s)", type(exc).__name__)
             runtime.request_refresh()
 
     def shutdown(*args):
@@ -81,6 +85,11 @@ def main():
             if stopped:
                 return
             stopped = True
+            notice_stop.set()
+            try:
+                notices.close()
+            except Exception as exc:
+                LOGGER.warning("Setup notice cleanup failed (%s)", type(exc).__name__)
         runtime.stop()
         oauth.shutdown()
         if web_server:
@@ -108,7 +117,7 @@ def main():
     signal.signal(signal.SIGTERM, exit_requested)
     signal.signal(signal.SIGINT, exit_requested)
     try:
-        web_server, _ = start_web(runtime, logger=LOGGER, auth=auth, on_setup_complete=publish_config_doc)
+        web_server, _ = start_web(runtime, logger=LOGGER, auth=auth, on_setup_complete=publish_setup_notices)
         LOGGER.info("Calendar Control HTTPS listening on port %d", PORT)
     except Exception as exc:
         LOGGER.error("Unable to start HTTPS dashboard (%s); verify port and TLS files", type(exc).__name__)

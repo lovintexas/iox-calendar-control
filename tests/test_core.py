@@ -4,7 +4,7 @@ import unittest
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
 from calendar_core import (
-    DEFAULT_CONFIG, GoogleCalendar, CalendarError, normalize_config,
+    DEFAULT_CONFIG, GoogleCalendar, CalendarError, CalendarAuthorizationError, normalize_config,
     evaluate, clean_event, stamp, read_json, atomic_json,
 )
 from calendar_runtime import Runtime
@@ -222,6 +222,21 @@ class CoreTests(unittest.TestCase):
         self.assertEqual([r["count"] for r in results],[2,1])
         self.assertEqual(count,2)
 
+    def test_missing_or_rejected_google_token_is_distinct_from_service_failure(self):
+        with self.assertRaises(CalendarAuthorizationError):
+            GoogleCalendar(lambda:None,FakeSession([])).fetch(config(),NOW)
+        def missing():
+            raise ValueError("no token")
+        with self.assertRaises(CalendarAuthorizationError):
+            GoogleCalendar(missing,FakeSession([])).fetch(config(),NOW)
+        for code in (401,403,503):
+            try:
+                GoogleCalendar(lambda:"fake",FakeSession([Response({},code)])).fetch(config(),NOW)
+            except CalendarError as exc:
+                self.assertEqual(isinstance(exc,CalendarAuthorizationError),code==401)
+            else:
+                self.fail("HTTP failure was ignored")
+
     def test_malformed_list_fails(self):
         with self.assertRaises(CalendarError):
             GoogleCalendar(lambda:"fake",FakeSession([Response({})])).fetch(config(),NOW)
@@ -247,6 +262,25 @@ class RuntimeTests(unittest.TestCase):
             rt.refresh();self.assertTrue(rt.valid);self.assertTrue(rt.results[0]["active"])
             google.fail=True;rt.refresh();self.assertFalse(rt.valid);self.assertEqual(len(rt.snapshot["events"]),1)
             reopened=Runtime(td,google);self.assertFalse(reopened.valid);self.assertIsNotNone(reopened.snapshot)
+    def test_authorization_notice_state_only_changes_on_auth_failure_or_success(self):
+        with tempfile.TemporaryDirectory() as td:
+            google=FakeGoogle()
+            rt=Runtime(td,google)
+            self.assertIsNone(rt.authorization_required)
+            rt.refresh()
+            self.assertFalse(rt.authorization_required)
+            google.fail=True
+            rt.refresh()
+            self.assertFalse(rt.authorization_required)
+            def auth_failure(*a,**k):
+                raise CalendarAuthorizationError("Google HTTP 401")
+            rt.google.fetch=auth_failure
+            rt.refresh()
+            self.assertTrue(rt.authorization_required)
+            rt.google=FakeGoogle()
+            rt.refresh()
+            self.assertFalse(rt.authorization_required)
+
     def test_config_revision_rejects_stale_save(self):
         with tempfile.TemporaryDirectory() as td:
             rt=Runtime(td,FakeGoogle())

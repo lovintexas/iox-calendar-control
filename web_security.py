@@ -47,7 +47,7 @@ class WebAuth:
             self.setup_expires = 0
 
     def issue_setup_code(self):
-        """Only the authenticated platform Configuration page receives this code."""
+        """Only authenticated plugin manager setup views receive this code."""
         with self.lock:
             if self.credentials():
                 return None
@@ -57,6 +57,22 @@ class WebAuth:
                 self.setup_expires = now + SETUP_SECONDS
                 self.setup_failures.clear()
             return self.setup_code
+
+    def setup_status(self):
+        """Return state and only a currently valid one-time code."""
+        with self.lock:
+            if self.credentials():
+                return "configured", None
+            if self.setup_code and time.monotonic() < self.setup_expires:
+                return "active", self.setup_code
+            self.setup_code = None
+            self.setup_expires = 0
+            return "expired", None
+
+    def invalidate_setup_code(self):
+        with self.lock:
+            self.setup_code = None
+            self.setup_expires = 0
 
     def complete_setup(self, ip, code, password, confirm):
         with self.lock:

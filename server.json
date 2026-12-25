@@ -3,9 +3,9 @@
   "type": "python3",
   "executable": "main.py",
   "install": "install.sh",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "description": "Calendar event matching, IoX rule status nodes with countdowns, and a local HTTPS dashboard.",
-  "notice": "Authorize Google Calendar read-only access through the plugin Configuration page. No unrestricted IoX access is required. Local configuration dashboard: HTTPS port 8780.",
+  "notice": "Authorize Google Calendar read-only access through Authenticate on the plugin Overview page. No unrestricted IoX access is required. Local configuration dashboard: HTTPS port 8780.",
   "isyAccess": false,
   "shortPoll": 60,
   "longPoll": 300

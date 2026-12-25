@@ -1,10 +1,10 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>IoX Calendar Control · Setup</title><link rel="stylesheet" href="/style.css"><script src="/setup.js" defer></script></head>
 <body class="login-page"><main class="login-card"><div class="brand"><span class="brand-mark">31</span><span>IoX Calendar<br><strong>Control</strong></span></div>
-<h1>Create web password</h1><p class="muted">Copy the one-time setup code from the authenticated plugin Configuration page in eisy UI. The code expires after 15 minutes.</p>
+<h1>Create web password</h1><p class="muted">Copy the one-time setup code from the authenticated plugin Overview notice (also in Configuration Help). The code expires after 15 minutes.</p>
 <form id="setup"><label for="code">Setup code</label><input id="code" autocomplete="off" spellcheck="false" required>
 <label for="password">New password</label><input type="password" id="password" autocomplete="new-password" minlength="12" maxlength="256" required>
 <label for="confirm">Confirm password</label><input type="password" id="confirm" autocomplete="new-password" minlength="12" maxlength="256" required>
 <button type="submit" class="primary">Create password</button><p id="setup-error" class="error" role="alert"></p></form>
-<details><summary>Code expired?</summary><p>Restart the plugin, return to its Configuration page, and use the new code. An administrator can also set the password via SSH with <code>python3.12 calendar_web.py set-password</code> as the plugin owner.</p></details>
+<details><summary>Code expired?</summary><p>Restart the plugin, return to its Overview page, and use the new code. An administrator can also set the password via SSH with <code>python3.12 calendar_web.py set-password</code> as the plugin owner.</p></details>
 </main></body></html>

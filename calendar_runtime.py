@@ -7,7 +7,7 @@ import time
 from pathlib import Path
 
 from calendar_core import (
-    CalendarError, DEFAULT_CONFIG, atomic_json, evaluate, normalize_config,
+    CalendarError, CalendarAuthorizationError, DEFAULT_CONFIG, atomic_json, evaluate, normalize_config,
     parse_stamp, read_json, stamp, utcnow,
 )
 
@@ -34,6 +34,7 @@ class Runtime:
         self.fresh_at = None
         self.refreshing = False
         self.google_connected = False
+        self.authorization_required = None
         self.node_error = None
         self.node_status = {}
         self.results = []
@@ -116,6 +117,7 @@ class Runtime:
             with self.lock:
                 if self.config["revision"] == config["revision"] and not self.stopping.is_set():
                     self.calendars = calendars
+                    self.authorization_required = False
         try:
             snapshot = self.google.fetch(config, on_discovery=discovery)
         except Exception as exc:
@@ -128,6 +130,8 @@ class Runtime:
                     self.logger.warning("Calendar refresh failed: %s", error)
                     self._note(error)
                 self.last_error = error
+                if isinstance(exc, CalendarAuthorizationError):
+                    self.authorization_required = True
                 self.google_connected = False
                 self.fresh_at = None
                 self._evaluate_locked()
@@ -142,6 +146,7 @@ class Runtime:
             self.last_success = snapshot["fetched_at"]
             self.last_error = None
             self.google_connected = True
+            self.authorization_required = False
             self.fresh_at = started
             self.cache_error = None
             try:
@@ -196,7 +201,7 @@ class Runtime:
     def status(self):
         with self.lock:
             return copy.deepcopy({
-                "version": "0.1.4", "server_time": stamp(utcnow()), "config": self.config,
+                "version": "0.1.5", "server_time": stamp(utcnow()), "config": self.config,
                 "calendars": self.calendars, "snapshot": self.snapshot, "rules": self.results,
                 "matched_count": self.matched_count, "valid": self.valid, "refreshing": self.refreshing,
                 "google_connected": self.google_connected, "last_success": self.last_success,

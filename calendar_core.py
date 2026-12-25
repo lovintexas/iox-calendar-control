@@ -36,6 +36,10 @@ DEFAULT_CONFIG = {"revision": 0, "poll_seconds": 60, "lookahead_days": 30,
 class CalendarError(Exception):
     pass
 
+class CalendarAuthorizationError(CalendarError):
+    """An absent or rejected Google token, distinct from service errors."""
+    pass
+
 def utcnow():
     return datetime.now(UTC)
 
@@ -241,7 +245,9 @@ class GoogleCalendar:
         try:
             if response.status_code != 200:
                 code = response.status_code
-                hint = {401: "Authenticate again", 403: "Check Calendar API permission and read-only scope",
+                if code == 401:
+                    raise CalendarAuthorizationError("Google HTTP 401: Authenticate again")
+                hint = {403: "Check Calendar API permission and read-only scope",
                         429: "Google rate limit"}.get(code, "Try again later")
                 raise CalendarError(f"Google HTTP {code}: {hint}")
             data = response.json()
@@ -301,10 +307,12 @@ class GoogleCalendar:
         now = now or utcnow()
         try:
             token = self.token_provider()
+        except ValueError as exc:
+            raise CalendarAuthorizationError(f"Google authorization unavailable ({type(exc).__name__})") from None
         except Exception as exc:
             raise CalendarError(f"Google authorization unavailable ({type(exc).__name__})") from None
         if not isinstance(token, str) or not token.strip():
-            raise CalendarError("Google is not authorized. Use Authenticate on the plugin Configuration page.")
+            raise CalendarAuthorizationError("Google is not authorized. Use Authenticate on the plugin Overview page.")
         deadline = time.monotonic() + 100
         raw_calendars, discovery_pages = self.pages("/users/me/calendarList",
             {"maxResults": 250, "showHidden": "true", "showDeleted": "false"},
@@ -350,6 +358,8 @@ class GoogleCalendar:
                 try:
                     labels = self.calendar_labels(path, token, deadline)
                     labels_available = True
+                except CalendarAuthorizationError:
+                    raise
                 except CalendarError:
                     if color_rules:
                         raise CalendarError("Event color palette unavailable; previous rule state retained") from None
@@ -374,6 +384,8 @@ class GoogleCalendar:
                 cleaned = list(unique.values())
             except (ValueError, TypeError, KeyError) as exc:
                 raise CalendarError("Google returned a malformed event; previous snapshot retained") from None
+            except CalendarAuthorizationError:
+                raise
             except CalendarError as exc:
                 # Calendar names are intentionally kept out of error logs.
                 raise CalendarError(f"Selected calendar {selected.index(cid)+1} of {len(selected)}: {exc}") from None

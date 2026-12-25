@@ -172,7 +172,7 @@ function renderOverview() {
     if(data.valid){title="Calendar data is current";description="Enabled rule nodes are being updated from a complete Google snapshot.";type="good";}
     else if(data.error){title="Calendar data is not current";description=data.error+" — enabled rule nodes retain their last known status.";type="warn";}
     else if(!selected&&data.google_connected){title="Google Calendar connected";description="Select calendars in Settings to start fetching events.";type="";}
-    else {title="Waiting for a complete calendar snapshot";description=data.refreshing?"Google refresh in progress.":"Select calendars or authorize Google from the plugin Configuration page.";type="";}
+    else {title="Waiting for a complete calendar snapshot";description=data.refreshing?"Google refresh in progress.":"Select calendars or authorize Google from the plugin Overview page.";type="";}
     banner.className="health-banner "+type;banner.replaceChildren(el("strong",title),el("span",description));
     $("side-status").textContent=data.valid?"Current":data.google_connected?"Connected":"Not current";
     $("side-status").className="badge "+(data.valid?"good":"warn");
