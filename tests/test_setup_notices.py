@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from setup_notices import SetupNotices, WEB_NOTICE, AUTH_NOTICE
+from setup_notices import SetupNotices, WEB_NOTICE, AUTH_NOTICE, DASHBOARD_NOTICE, local_dashboard_url
 from web_security import WebAuth
 
 
@@ -39,7 +39,8 @@ class SetupNoticeTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.auth = WebAuth(self.temp.name)
         self.poly = Platform()
-        self.notices = SetupNotices(self.poly, self.auth, logging.getLogger("test"))
+        self.url = "https://192.168.1.50:8780/"
+        self.notices = SetupNotices(self.poly, self.auth, logging.getLogger("test"), dashboard_url=self.url)
 
     def test_initial_notices_and_completion(self):
         self.notices.sync(True)
@@ -48,6 +49,8 @@ class SetupNoticeTests(unittest.TestCase):
         self.assertIn(code, self.poly.Notices[WEB_NOTICE])
         self.assertIn(code, self.poly.doc)
         self.assertIn("Authenticate", self.poly.Notices[AUTH_NOTICE])
+        self.assertIn(self.url, self.poly.Notices[DASHBOARD_NOTICE])
+        self.assertIn('href="' + self.url + '"', self.poly.doc)
         writes = len(self.poly.Notices.writes)
         self.notices.sync(True)
         self.assertEqual(len(self.poly.Notices.writes), writes)
@@ -59,6 +62,7 @@ class SetupNoticeTests(unittest.TestCase):
         self.assertIn(AUTH_NOTICE, self.poly.Notices)
         self.notices.sync(False)
         self.assertNotIn(AUTH_NOTICE, self.poly.Notices)
+        self.assertIn(self.url, self.poly.Notices[DASHBOARD_NOTICE])
         self.assertEqual(self.poly.Notices["unrelated"], "Keep me")
 
     def test_expiry_scrubs_code_and_requires_restart(self):
@@ -89,6 +93,7 @@ class SetupNoticeTests(unittest.TestCase):
         self.assertNotIn(WEB_NOTICE, self.poly.Notices)
         self.assertNotIn(AUTH_NOTICE, self.poly.Notices)
         self.assertIn("Web password is configured", self.poly.doc)
+        self.assertIn(self.url, self.poly.Notices[DASHBOARD_NOTICE])
 
     def test_stop_revokes_code_and_cleans_only_own_notices(self):
         self.notices.sync(True)
@@ -98,7 +103,33 @@ class SetupNoticeTests(unittest.TestCase):
         self.assertNotIn(WEB_NOTICE, self.poly.Notices)
         self.assertNotIn(AUTH_NOTICE, self.poly.Notices)
         self.assertNotIn(code, self.poly.doc)
+        self.assertNotIn(DASHBOARD_NOTICE, self.poly.Notices)
+        self.assertNotIn('href="' + self.url + '"', self.poly.doc)
         self.assertEqual(self.poly.Notices["unrelated"], "Keep me")
+
+    def test_dashboard_start_failure_does_not_issue_setup_code(self):
+        self.notices.sync(True, dashboard_running=False)
+        self.assertNotIn(WEB_NOTICE, self.poly.Notices)
+        self.assertIsNone(self.auth.setup_code)
+        self.assertIn("failed to start", self.poly.Notices[DASHBOARD_NOTICE])
+        self.assertNotIn(self.url, self.poly.doc)
+        self.assertIn(AUTH_NOTICE, self.poly.Notices)
+
+    def test_dashboard_url_uses_private_ip_and_configured_port(self):
+        with patch("setup_notices.socket.socket") as sock:
+            sock.return_value.__enter__.return_value.getsockname.return_value = ("192.168.99.5", 1234)
+            self.assertEqual(local_dashboard_url(8780), "https://192.168.99.5:8780/")
+            self.assertEqual(local_dashboard_url(8766), "https://192.168.99.5:8766/")
+
+    def test_dashboard_url_falls_back_to_safe_hostname(self):
+        with patch("setup_notices.socket.socket") as sock:
+            sock.return_value.__enter__.return_value.getsockname.return_value = ("8.8.8.8", 1234)
+            with patch("setup_notices.socket.gethostname", return_value="polisy"):
+                self.assertEqual(local_dashboard_url(8780), "https://polisy:8780/")
+            with patch("setup_notices.socket.gethostname", return_value="localhost"):
+                self.assertIsNone(local_dashboard_url(8780))
+            with patch("setup_notices.socket.gethostname", return_value='bad"name'):
+                self.assertIsNone(local_dashboard_url(8780))
 
     def test_dismissed_notice_is_not_reposted_each_poll(self):
         self.notices.sync(True)

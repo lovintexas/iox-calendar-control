@@ -11,9 +11,9 @@ from calendar_nodes import NodePublisher
 from calendar_web import start_web, PORT
 from google_oauth import CalendarOAuth, install_oauth_log_filter
 from web_security import WebAuth
-from setup_notices import SetupNotices
+from setup_notices import SetupNotices, local_dashboard_url
 
-VERSION = "0.1.5"
+VERSION = "0.1.6"
 BASE = Path(__file__).resolve().parent
 LOGGER = udi_interface.LOGGER
 
@@ -25,7 +25,7 @@ def main():
     runtime = Runtime(BASE / "persist", GoogleCalendar(oauth.getAccessToken), logger=LOGGER)
     auth = WebAuth(BASE / "persist")
     lifecycle_lock = threading.RLock()
-    notices = SetupNotices(poly, auth, LOGGER)
+    notices = SetupNotices(poly, auth, LOGGER, dashboard_url=local_dashboard_url(PORT), port=PORT)
     notice_stop = threading.Event()
     notice_thread = None
     web_server = None
@@ -47,7 +47,7 @@ def main():
             with runtime.lock:
                 authorization_required = runtime.authorization_required
             install_oauth_log_filter()
-            notices.sync(authorization_required)
+            notices.sync(authorization_required, dashboard_running=web_server is not None)
 
     def notice_loop():
         while not notice_stop.wait(3):

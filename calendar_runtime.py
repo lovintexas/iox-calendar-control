@@ -201,7 +201,7 @@ class Runtime:
     def status(self):
         with self.lock:
             return copy.deepcopy({
-                "version": "0.1.5", "server_time": stamp(utcnow()), "config": self.config,
+                "version": "0.1.6", "server_time": stamp(utcnow()), "config": self.config,
                 "calendars": self.calendars, "snapshot": self.snapshot, "rules": self.results,
                 "matched_count": self.matched_count, "valid": self.valid, "refreshing": self.refreshing,
                 "google_connected": self.google_connected, "last_success": self.last_success,
