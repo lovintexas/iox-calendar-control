@@ -17,3 +17,5 @@ connection-0 = Disconnected
 connection-1 = Connected
 connection-2 = Failed
 CMD-REFRESH-NAME = Refresh Calendar
+ND-calendarctrl-ICON = GenericCtl
+ND-calendarrule-ICON = GenericCtl
