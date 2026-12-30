@@ -13,7 +13,7 @@ from google_oauth import CalendarOAuth, install_oauth_log_filter
 from web_security import WebAuth
 from setup_notices import SetupNotices, local_dashboard_url
 
-VERSION = "0.1.8"
+VERSION = "0.1.9"
 BASE = Path(__file__).resolve().parent
 LOGGER = udi_interface.LOGGER
 
@@ -113,7 +113,23 @@ def main():
     poly.subscribe(poly.CUSTOMNS, custom_namespace)
     poly.subscribe(poly.OAUTH, authorization)
     poly.subscribe(poly.CONFIGDONE, config_done)
-    poly.subscribe(poly.STOP, exit_requested)
+    manager_stop_pending = threading.Event()
+
+    def manager_stop(*args):
+        if manager_stop_pending.is_set():
+            return
+        manager_stop_pending.set()
+        notice_stop.set()
+        runtime.stopping.set()
+        runtime.refresh_request.set()
+
+        # Allow the service manager to terminate the process.
+        # Fall back to local shutdown if no signal arrives.
+        fallback = threading.Timer(12, exit_requested)
+        fallback.daemon = True
+        fallback.start()
+
+    poly.subscribe(poly.STOP, manager_stop)
     signal.signal(signal.SIGTERM, exit_requested)
     signal.signal(signal.SIGINT, exit_requested)
     try:
