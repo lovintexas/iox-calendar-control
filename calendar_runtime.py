@@ -150,7 +150,7 @@ class Runtime:
             self.fresh_at = started
             self.cache_error = None
             try:
-                atomic_json(self.snapshot_path, snapshot)
+                atomic_json(self.snapshot_path, snapshot, mode=0o660)
             except OSError:
                 self.cache_error = "Calendar cache could not be saved; live data remains available"
             if recovered:

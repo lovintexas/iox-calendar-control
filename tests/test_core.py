@@ -260,6 +260,7 @@ class RuntimeTests(unittest.TestCase):
             cfg=config();atomic_json(Path(td)/"calendar_config.json",cfg)
             google=FakeGoogle();rt=Runtime(td,google)
             rt.refresh();self.assertTrue(rt.valid);self.assertTrue(rt.results[0]["active"])
+            self.assertEqual((Path(td)/"calendar_snapshot.json").stat().st_mode & 0o777, 0o660)
             google.fail=True;rt.refresh();self.assertFalse(rt.valid);self.assertEqual(len(rt.snapshot["events"]),1)
             reopened=Runtime(td,google);self.assertFalse(reopened.valid);self.assertIsNotNone(reopened.snapshot)
     def test_authorization_notice_state_only_changes_on_auth_failure_or_success(self):

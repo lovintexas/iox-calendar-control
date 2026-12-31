@@ -52,11 +52,12 @@ def parse_stamp(value):
         raise ValueError("Timestamp has no timezone")
     return dt.astimezone(UTC)
 
-def atomic_json(path, value):
+def atomic_json(path, value, mode=0o600):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     fd, name = tempfile.mkstemp(prefix=".tmp-", dir=path.parent)
     try:
+        os.fchmod(fd, mode)
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(value, f, ensure_ascii=False, indent=2, allow_nan=False)
             f.flush()
