@@ -1,4 +1,4 @@
-# IoX Calendar Control — 0.1.9 development preview
+# IoX Calendar Control — 0.1.10 development preview
 
 A standalone plugin for eisy/Polisy. It reads Google Calendar, matches events against user-defined rules, and reports each rule to IoX as a node. The local HTTPS dashboard shows the calendar list, actual fetched events, matching rules, next event, countdown, sync status, per-calendar counts and recent diagnostics.
 
@@ -16,7 +16,7 @@ A standalone plugin for eisy/Polisy. It reads Google Calendar, matches events ag
 
    The password is entered interactively and stored as a salted PBKDF2 hash in `persist/`. The admin web password is independent of the IoX password.
 
-5. The initial configuration selects no calendars and has no rules. After Google authorization, select the desired calendars on Settings and save. Inspect Events and the calendar breakdown. Add a rule in the dashboard, inspect it, and enable it when ready. No IoX variables or unrestricted ISY access are required.
+5. The initial configuration selects no calendars and has no rules. After Google authorization, select the desired calendars on Settings and save. Inspect Events and the calendar breakdown. New rules are enabled by default. Review matching events and disable the rule if needed. No IoX variables or unrestricted ISY access are required.
 
 ## IoX nodes and automation
 
@@ -45,6 +45,6 @@ Example IoX condition: **Data Valid is True AND Enabled is True AND Minutes Unti
 
 ## Development status
 
-Version 0.1.0 was tested on eisy with live Google authorization, a matching event, and the IoX countdown node. Version 0.1.1 adds the one-time browser setup flow, event and status colors, a bounded process shutdown path and quieter TLS handshake handling; live shutdown, persistence, and event colors were tested on eisy. Version 0.1.2 adds event-color matching. Version 0.1.3 adds a visual color picker with named swatches. Version 0.1.4 adds expanded and custom event color labels and automatic palette discovery; Cherry Blossom matching was verified on eisy. Version 0.1.5 adds initial setup and authorization notices on the plugin Overview. Version 0.1.6 adds automatic dashboard address detection and Configuration Help link. Version 0.1.7 combines the clickable setup link and one-time code in one notice, which clears after setup. The new version is tested offline against simulated API responses, node publication, HTTPS authentication and STOP callback behavior; it must be tested on eisy before deploying to Polisy. Version 0.1.8 replaces the default light bulb icons with generic controller icons and adds a Google OAuth privacy policy. Version 0.1.9 corrects plugin shutdown timing for reliable restart and update operations. Existing CalendarRules remains separate; only connect new IoX programs after testing.
+Version 0.1.0 was tested on eisy with live Google authorization, a matching event, and the IoX countdown node. Version 0.1.1 adds the one-time browser setup flow, event and status colors, a bounded process shutdown path and quieter TLS handshake handling; live shutdown, persistence, and event colors were tested on eisy. Version 0.1.2 adds event-color matching. Version 0.1.3 adds a visual color picker with named swatches. Version 0.1.4 adds expanded and custom event color labels and automatic palette discovery; Cherry Blossom matching was verified on eisy. Version 0.1.5 adds initial setup and authorization notices on the plugin Overview. Version 0.1.6 adds automatic dashboard address detection and Configuration Help link. Version 0.1.7 combines the clickable setup link and one-time code in one notice, which clears after setup. The new version is tested offline against simulated API responses, node publication, HTTPS authentication and STOP callback behavior; it must be tested on eisy before deploying to Polisy. Version 0.1.8 replaces the default light bulb icons with generic controller icons and adds a Google OAuth privacy policy. Version 0.1.9 corrects plugin shutdown timing for reliable restart and update operations. Version 0.1.10 enables new rules by default while preserving existing rule settings. Existing CalendarRules remains separate; only connect new IoX programs after testing.
 
 Run tests with `python3.12 -m unittest discover -s tests -v`.

@@ -294,7 +294,7 @@ function openRule(rule){
     if(!data)return;
     editing=rule?.id||"";ruleRevision=data.config.revision;
     $("rule-dialog-title").textContent=rule?"Edit rule":"Add rule";
-    $("rule-name").value=rule?.name||"";$("rule-field").value=rule?.field||"title";$("rule-match").value=rule?.match||"contains";$("rule-query").value=rule?.field==="color"?"":rule?.query||"";$("rule-enabled").checked=rule?.enabled||false;
+    $("rule-name").value=rule?.name||"";$("rule-field").value=rule?.field||"title";$("rule-match").value=rule?.match||"contains";$("rule-query").value=rule?.field==="color"?"":rule?.query||"";$("rule-enabled").checked=rule ? rule.enabled === true : true;
     const select=$("rule-calendar");select.replaceChildren(opt("","All selected calendars"));
     for(const id of data.config.calendar_ids){select.append(opt(id,data.calendars.find(c=>c.id===id)?.name||id));}
     if(rule?.calendar_id&&!Array.from(select.options).some(o=>o.value===rule.calendar_id))select.append(opt(rule.calendar_id,"Unavailable: "+rule.calendar_id));
