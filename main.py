@@ -13,7 +13,7 @@ from google_oauth import CalendarOAuth, install_oauth_log_filter
 from web_security import WebAuth
 from setup_notices import SetupNotices, local_dashboard_url
 
-VERSION = "0.1.10"
+VERSION = "0.1.11"
 BASE = Path(__file__).resolve().parent
 LOGGER = udi_interface.LOGGER
 
